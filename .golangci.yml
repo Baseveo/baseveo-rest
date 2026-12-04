@@ -19,3 +19,7 @@ formatters:
     goimports:
       local-prefixes:
         - github.com/baseveo
+
+run:
+  build-tags:
+    - integration

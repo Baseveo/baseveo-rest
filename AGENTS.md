@@ -1,17 +1,31 @@
 # baseveo-rest
 
-Service Go de Baseveo. Rôle : API REST générée à partir du schéma Postgres, avec respect des politiques RLS.
+Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rôle de l'appelant. API et configuration dans `README.md`.
 
 ## Commandes
 
-- `make test` : tests unitaires (`go test -race ./...`)
-- `make lint` : golangci-lint v2, configuration dans `.golangci.yml`
-- `make check` : lint, tests et compilation, à lancer avant de rendre une modification
+- `make test` : tests unitaires (`go test -race ./...`), sans base de données
+- `make test-integration` : tests sur un vrai Postgres ; demande `BASEVEO_REST_TEST_DATABASE_URL` vers une base jetable, en superutilisateur
+- `make lint` : golangci-lint v2, fichiers `integration` compris
+- `make check` : lint, tests unitaires et compilation, à lancer avant de rendre une modification
+
+## Structure
+
+- `internal/query` : paramètres et corps de requête vers SQL paramétré (`build.go`), sans accès à la base
+- `internal/tables` : API HTTP, identité de l'appelant, interface `Database` et erreurs
+- `internal/postgres` : lecture du catalogue, exécution en `SET LOCAL ROLE`, traduction des erreurs Postgres, migrations embarquées (`migrations/`)
+- `internal/config` : variables d'environnement
+
+## Règles de sécurité à ne pas casser
+
+- Aucun texte de la requête n'entre dans le SQL : les identifiants viennent du catalogue (et sont quotés), les valeurs sont toujours des paramètres liés.
+- Chaque requête tourne dans sa propre transaction avec `SET LOCAL ROLE` et `set_config(..., true)` : rien ne fuit d'une requête à l'autre via le pool.
+- Le rôle vient d'une liste fermée (`anon`, `authenticated`, `service_role`) ; `authenticated` exige un ID utilisateur.
+- `PATCH` et `DELETE` exigent un filtre.
 
 ## Conventions
 
-- Point d'entrée dans `cmd/rest/`, code métier dans `internal/<domaine>/` (un paquet par domaine, pas par type de fichier).
 - Imports groupés stdlib, externes, puis `github.com/baseveo`.
-- Tests table-driven avec testify, Arrange-Act-Assert, sans base de données ni réseau.
-- Port par défaut 8002 ; le gateway (`baseveo-gateway`) est le seul point d'entrée public.
-- Aucun code n'est partagé entre services pour l'instant : on extrait une bibliothèque commune à la troisième duplication.
+- Tests unitaires table-driven avec testify ; ceux de `internal/query` comparent le SQL et les arguments exacts.
+- Une nouvelle migration est un nouveau fichier `NNNN_nom.sql` ; ne jamais modifier une migration déjà livrée.
+- Le lanceur de migrations existe aussi dans baseveo-auth : à la troisième copie, l'extraire dans un module partagé.

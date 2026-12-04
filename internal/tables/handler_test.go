@@ -1,0 +1,228 @@
+package tables_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/baseveo/baseveo-rest/internal/query"
+	"github.com/baseveo/baseveo-rest/internal/tables"
+)
+
+var todos = query.Table{
+	Schema:  "public",
+	Name:    "todos",
+	Columns: []query.Column{{Name: "id", Type: "bigint"}, {Name: "title", Type: "text"}},
+}
+
+// fakeDatabase knows the todos table and records what it is asked to run.
+type fakeDatabase struct {
+	result     string
+	runError   error
+	ran        []query.Statement
+	lastCaller tables.Caller
+}
+
+func (database *fakeDatabase) Table(_ context.Context, name string) (query.Table, error) {
+	if name != "todos" {
+		return query.Table{}, tables.ErrTableNotFound
+	}
+	return todos, nil
+}
+
+func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, statement query.Statement) ([]byte, error) {
+	database.ran = append(database.ran, statement)
+	database.lastCaller = caller
+	if database.runError != nil {
+		return nil, database.runError
+	}
+	return []byte(database.result), nil
+}
+
+func serve(t *testing.T, database *fakeDatabase, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	router := http.NewServeMux()
+	tables.NewHandler(database, 100).Register(router)
+	request := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+var signedInAlice = map[string]string{tables.RoleHeader: "authenticated", tables.UserIDHeader: "alice-id"}
+
+func TestEachMethodRunsItsStatementAndReturnsTheResult(t *testing.T) {
+	tests := []struct {
+		name           string
+		method         string
+		target         string
+		body           string
+		expectedStatus int
+		expectedSQL    string
+	}{
+		{name: "read", method: http.MethodGet, target: "/todos", expectedStatus: http.StatusOK, expectedSQL: "SELECT coalesce"},
+		{name: "insert", method: http.MethodPost, target: "/todos", body: `{"title":"milk"}`, expectedStatus: http.StatusCreated, expectedSQL: "WITH inserted_1"},
+		{name: "update", method: http.MethodPatch, target: "/todos?id=eq.1", body: `{"title":"eggs"}`, expectedStatus: http.StatusOK, expectedSQL: "WITH updated"},
+		{name: "delete", method: http.MethodDelete, target: "/todos?id=eq.1", expectedStatus: http.StatusOK, expectedSQL: "WITH deleted"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{result: `[{"id":1}]`}
+
+			recorder := serve(t, database, test.method, test.target, test.body, signedInAlice)
+
+			assert.Equal(t, test.expectedStatus, recorder.Code)
+			assert.JSONEq(t, `[{"id":1}]`, recorder.Body.String())
+			assert.Equal(t, "nosniff", recorder.Header().Get("X-Content-Type-Options"))
+			require.Len(t, database.ran, 1)
+			assert.True(t, strings.HasPrefix(database.ran[0].SQL, test.expectedSQL), database.ran[0].SQL)
+			assert.Equal(t, tables.Caller{Role: "authenticated", UserID: "alice-id"}, database.lastCaller)
+		})
+	}
+}
+
+func TestRejectsRequestsWithoutAValidIdentity(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{name: "no role", headers: map[string]string{}},
+		{name: "unknown role", headers: map[string]string{tables.RoleHeader: "postgres"}},
+		{name: "authenticated without user", headers: map[string]string{tables.RoleHeader: "authenticated"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{}
+
+			recorder := serve(t, database, http.MethodGet, "/todos", "", test.headers)
+
+			assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+			assert.Empty(t, database.ran)
+		})
+	}
+}
+
+func TestAcceptsAnonymousAndServiceCallers(t *testing.T) {
+	tests := []struct {
+		name string
+		role string
+	}{
+		{name: "anon", role: "anon"},
+		{name: "service role", role: "service_role"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{result: `[]`}
+
+			recorder := serve(t, database, http.MethodGet, "/todos", "", map[string]string{tables.RoleHeader: test.role})
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, tables.Caller{Role: test.role}, database.lastCaller)
+		})
+	}
+}
+
+func TestReportsUnknownTablesAndInvalidQueriesWithoutRunningAnything(t *testing.T) {
+	tests := []struct {
+		name           string
+		method         string
+		target         string
+		expectedStatus int
+		expectedError  string
+	}{
+		{name: "unknown table", method: http.MethodGet, target: "/secrets", expectedStatus: http.StatusNotFound, expectedError: "not_found"},
+		{name: "unknown column", method: http.MethodGet, target: "/todos?owner=eq.1", expectedStatus: http.StatusBadRequest, expectedError: "invalid_query"},
+		{name: "delete without filter", method: http.MethodDelete, target: "/todos", expectedStatus: http.StatusBadRequest, expectedError: "invalid_query"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{}
+
+			recorder := serve(t, database, test.method, test.target, "", signedInAlice)
+
+			assert.Equal(t, test.expectedStatus, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), test.expectedError)
+			assert.Empty(t, database.ran)
+		})
+	}
+}
+
+func TestMapsDatabaseRefusalsToHTTPStatuses(t *testing.T) {
+	tests := []struct {
+		name            string
+		runError        error
+		expectedStatus  int
+		expectedError   string
+		expectedMessage string
+	}{
+		{
+			name:            "permission denied",
+			runError:        &tables.DatabaseError{Kind: tables.ErrPermissionDenied, Message: "permission denied for table todos"},
+			expectedStatus:  http.StatusForbidden,
+			expectedError:   "permission_denied",
+			expectedMessage: "permission denied for table todos",
+		},
+		{
+			name:            "conflict",
+			runError:        &tables.DatabaseError{Kind: tables.ErrConflict, Message: "duplicate key value"},
+			expectedStatus:  http.StatusConflict,
+			expectedError:   "conflict",
+			expectedMessage: "duplicate key value",
+		},
+		{
+			name:            "invalid input",
+			runError:        &tables.DatabaseError{Kind: tables.ErrInvalidInput, Message: "invalid input syntax for type bigint"},
+			expectedStatus:  http.StatusBadRequest,
+			expectedError:   "invalid_input",
+			expectedMessage: "invalid input syntax for type bigint",
+		},
+		{
+			name:            "timeout",
+			runError:        &tables.DatabaseError{Kind: tables.ErrTimeout, Message: "canceling statement due to statement timeout"},
+			expectedStatus:  http.StatusServiceUnavailable,
+			expectedError:   "statement_timeout",
+			expectedMessage: "the query took too long",
+		},
+		{
+			name:            "anything else stays internal",
+			runError:        errors.New("connection reset with internal details"),
+			expectedStatus:  http.StatusInternalServerError,
+			expectedError:   "internal_error",
+			expectedMessage: "internal error",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{runError: test.runError}
+
+			recorder := serve(t, database, http.MethodGet, "/todos", "", signedInAlice)
+
+			assert.Equal(t, test.expectedStatus, recorder.Code)
+			assert.JSONEq(t, `{"error":"`+test.expectedError+`","message":"`+test.expectedMessage+`"}`, recorder.Body.String())
+		})
+	}
+}
+
+func TestRejectsBodiesOverOneMebibyte(t *testing.T) {
+	database := &fakeDatabase{}
+	body := `{"title":"` + strings.Repeat("a", 1<<20) + `"}`
+
+	recorder := serve(t, database, http.MethodPost, "/todos", body, signedInAlice)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
+	assert.Empty(t, database.ran)
+}

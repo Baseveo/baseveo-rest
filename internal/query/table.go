@@ -1,0 +1,51 @@
+// Package query turns REST requests into parameterised SQL statements. Identifiers come only
+// from the table's catalog description and values are always bound as parameters, so no part of
+// the request is ever spliced into SQL text.
+package query
+
+import (
+	"errors"
+	"strings"
+)
+
+// ErrInvalidQuery is returned when the request parameters or body cannot be turned into SQL.
+var ErrInvalidQuery = errors.New("invalid query")
+
+// Column is a column as described by the Postgres catalog.
+type Column struct {
+	Name string
+	// Type is the SQL type as format_type prints it, for example "integer" or "character varying(80)".
+	Type string
+}
+
+// Table is a table or view as described by the Postgres catalog.
+type Table struct {
+	Schema  string
+	Name    string
+	Columns []Column
+}
+
+// Statement is SQL text with its bound arguments. It returns a single text value: a JSON array.
+type Statement struct {
+	SQL       string
+	Arguments []any
+}
+
+func (table Table) column(name string) (Column, bool) {
+	for _, column := range table.Columns {
+		if column.Name == name {
+			return column, true
+		}
+	}
+	return Column{}, false
+}
+
+func (table Table) identifier() string {
+	return quoteIdentifier(table.Schema) + "." + quoteIdentifier(table.Name)
+}
+
+// quoteIdentifier is only ever given names read from the catalog, quoted so that names with
+// capitals or spaces keep working.
+func quoteIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
