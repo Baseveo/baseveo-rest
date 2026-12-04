@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/baseveo/baseveo-go/callerrole"
 	"github.com/baseveo/baseveo-rest/internal/query"
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
@@ -66,28 +67,13 @@ func (database *Database) Table(ctx context.Context, name string) (query.Table, 
 // identity visible to row-level security policies through baseveo.user_id() and baseveo.role().
 func (database *Database) Run(ctx context.Context, caller tables.Caller, statement query.Statement) ([]byte, error) {
 	var result string
-	err := pgx.BeginFunc(ctx, database.pool, func(transaction pgx.Tx) error {
-		// The role is one of three fixed names checked by the handler; SET ROLE takes no parameter.
-		if _, err := transaction.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{caller.Role}.Sanitize()); err != nil {
-			return fmt.Errorf("switch role: %w", err)
-		}
-		if _, err := transaction.Exec(ctx,
-			"SELECT set_config('request.role', $1, true), set_config('request.user_id', $2, true), set_config('statement_timeout', $3, true)",
-			caller.Role, caller.UserID, postgresDuration(database.statementTimeout),
-		); err != nil {
-			return fmt.Errorf("set request settings: %w", err)
-		}
+	err := callerrole.Run(ctx, database.pool, callerrole.Caller{Role: caller.Role, UserID: caller.UserID}, database.statementTimeout, func(transaction pgx.Tx) error {
 		return transaction.QueryRow(ctx, statement.SQL, statement.Arguments...).Scan(&result)
 	})
 	if err != nil {
 		return nil, translate(err)
 	}
 	return []byte(result), nil
-}
-
-// postgresDuration formats a duration the way statement_timeout reads it.
-func postgresDuration(duration time.Duration) string {
-	return fmt.Sprintf("%dms", duration.Milliseconds())
 }
 
 // translate turns Postgres errors the caller can fix into tables errors that keep Postgres's
