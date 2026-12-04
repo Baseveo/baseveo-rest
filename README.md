@@ -1,8 +1,8 @@
-# baseforge-rest
+# baseveo-rest
 
 API REST générée à partir du schéma Postgres, avec respect des politiques RLS.
 
-Fait partie de Baseforge, une plateforme backend-as-a-service open source. Vue d'ensemble des services : `baseforge-docs/architecture.md`.
+Fait partie de Baseveo, une plateforme backend-as-a-service open source. Vue d'ensemble des services : `baseveo-docs/architecture.md`.
 
 ## Lancer
 

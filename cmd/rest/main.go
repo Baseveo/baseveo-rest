@@ -1,4 +1,4 @@
-// Command rest runs the Baseforge rest service.
+// Command rest runs the Baseveo rest service.
 package main
 
 import (
@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/marcforlacroix/baseforge-rest/internal/health"
+	"github.com/baseveo/baseveo-rest/internal/health"
 )
 
 const (

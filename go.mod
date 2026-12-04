@@ -1,4 +1,4 @@
-module github.com/marcforlacroix/baseforge-rest
+module github.com/baseveo/baseveo-rest
 
 go 1.26
 
