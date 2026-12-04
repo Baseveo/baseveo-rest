@@ -28,4 +28,4 @@ Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rô
 - Imports groupés stdlib, externes, puis `github.com/baseveo`.
 - Tests unitaires table-driven avec testify ; ceux de `internal/query` comparent le SQL et les arguments exacts.
 - Une nouvelle migration est un nouveau fichier `NNNN_nom.sql` ; ne jamais modifier une migration déjà livrée.
-- Le lanceur de migrations existe aussi dans baseveo-auth : à la troisième copie, l'extraire dans un module partagé.
+- Le lanceur de migrations vient de `github.com/baseveo/baseveo-go/migrate`, vendorisé dans `vendor/` : après un nouveau tag de baseveo-go, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && go mod vendor`.

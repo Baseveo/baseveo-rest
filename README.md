@@ -63,7 +63,7 @@ Une vue s'exécute avec les droits de son propriétaire et contourne la RLS : cr
 | Variable | Défaut | Rôle |
 | --- | --- | --- |
 | `DATABASE_URL` | obligatoire | Connexion en superutilisateur au premier démarrage, qui crée les rôles |
-| `DB_SCHEMA` | `public` | Schéma exposé ; `auth`, `rest` et `baseveo` sont refusés |
+| `DB_SCHEMA` | `public` | Schéma exposé ; `auth`, `rest`, `storage` et `baseveo` sont refusés |
 | `MAX_ROWS` | `1000` | Lignes maximum par lecture |
 | `STATEMENT_TIMEOUT` | `10s` | Durée maximum d'une requête SQL |
 | `PORT` | `8002` | Port d'écoute |

@@ -38,6 +38,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	}{
 		{name: "missing database URL", values: map[string]string{}, expectedProblem: "DATABASE_URL is required"},
 		{name: "internal schema exposed", values: map[string]string{"DATABASE_URL": "postgres://x", "DB_SCHEMA": "auth"}, expectedProblem: `internal schema "auth"`},
+		{name: "storage schema exposed", values: map[string]string{"DATABASE_URL": "postgres://x", "DB_SCHEMA": "storage"}, expectedProblem: `internal schema "storage"`},
 		{name: "zero max rows", values: map[string]string{"DATABASE_URL": "postgres://x", "MAX_ROWS": "0"}, expectedProblem: "MAX_ROWS must be a positive integer"},
 		{name: "unparsable timeout", values: map[string]string{"DATABASE_URL": "postgres://x", "STATEMENT_TIMEOUT": "soon"}, expectedProblem: "STATEMENT_TIMEOUT"},
 	}

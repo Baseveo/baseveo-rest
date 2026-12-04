@@ -10,7 +10,7 @@ import (
 )
 
 // internalSchemas hold Baseveo's own data and must never be exposed through the API.
-var internalSchemas = []string{"auth", "rest", "baseveo", "pg_catalog", "information_schema"}
+var internalSchemas = []string{"auth", "rest", "storage", "baseveo", "pg_catalog", "information_schema"}
 
 // Config holds the rest service settings.
 type Config struct {
