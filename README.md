@@ -89,3 +89,7 @@ docker stop baseveo-rest-test-db
 - Relations imbriquées dans `select`, renommage et cast de colonnes, filtres `or`.
 - Upsert, `Prefer: return=minimal`, comptage du total (`Content-Range`).
 - Appel de fonctions (`/rpc/...`) et spec OpenAPI générée depuis le schéma.
+
+## Licence
+
+Apache-2.0, voir `LICENSE`. Contributions signées avec `git commit -s` (DCO), voir `baseveo-docs/CONTRIBUTING.md`.
