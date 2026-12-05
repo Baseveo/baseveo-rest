@@ -12,6 +12,7 @@ import (
 // Errors a Database returns. Statement errors come wrapped in a *DatabaseError.
 var (
 	ErrTableNotFound    = errors.New("table not found")
+	ErrFunctionNotFound = errors.New("function not found")
 	ErrPermissionDenied = errors.New("permission denied")
 	ErrConflict         = errors.New("conflict")
 	ErrInvalidInput     = errors.New("invalid input")
@@ -49,6 +50,9 @@ type Caller struct {
 type Database interface {
 	// Table describes a table or view of the API schema, or returns ErrTableNotFound.
 	Table(ctx context.Context, name string) (query.Table, error)
+	// Functions describes every callable version of a function of the API schema, or returns
+	// ErrFunctionNotFound.
+	Functions(ctx context.Context, name string) ([]query.Function, error)
 	// Run executes the statement as the caller's role and returns its JSON result.
 	Run(ctx context.Context, caller Caller, statement query.Statement) ([]byte, error)
 }

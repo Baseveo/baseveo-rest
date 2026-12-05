@@ -13,9 +13,9 @@ Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rô
 
 ## Structure
 
-- `internal/query` : paramètres et corps de requête vers SQL paramétré (`build.go`), sans accès à la base
+- `internal/query` : paramètres et corps de requête vers SQL paramétré (`build.go` pour les tables, `call.go` pour `/rpc`), sans accès à la base
 - `internal/tables` : API HTTP, identité de l'appelant, interface `Database` et erreurs
-- `internal/postgres` : lecture du catalogue, exécution en `SET LOCAL ROLE`, traduction des erreurs Postgres, migrations embarquées (`migrations/`)
+- `internal/postgres` : lecture du catalogue (tables, et fonctions appelables dans `functions.go`), exécution en `SET LOCAL ROLE`, traduction des erreurs Postgres, migrations embarquées (`migrations/`)
 - `internal/config` : variables d'environnement
 
 ## Règles de sécurité à ne pas casser

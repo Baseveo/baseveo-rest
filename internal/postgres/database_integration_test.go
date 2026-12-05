@@ -55,7 +55,8 @@ type client struct {
 	router *http.ServeMux
 }
 
-func newClient(t *testing.T) client {
+// newClient recreates the integration schema, then runs extraFixtures in order.
+func newClient(t *testing.T, extraFixtures ...string) client {
 	t.Helper()
 	databaseURL := os.Getenv(databaseURLVariable)
 	if databaseURL == "" {
@@ -66,8 +67,10 @@ func newClient(t *testing.T) client {
 	t.Cleanup(pool.Close)
 
 	require.NoError(t, postgres.Migrate(t.Context(), pool))
-	_, err = pool.Exec(t.Context(), fixtureSchema)
-	require.NoError(t, err)
+	for _, fixture := range append([]string{fixtureSchema}, extraFixtures...) {
+		_, err = pool.Exec(t.Context(), fixture)
+		require.NoError(t, err)
+	}
 
 	router := http.NewServeMux()
 	tables.NewHandler(postgres.NewDatabase(pool, "integration", 2*time.Second), 100).Register(router)

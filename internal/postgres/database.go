@@ -96,7 +96,8 @@ func translate(err error) error {
 		code == "23502", // not null violation
 		code == "23514", // check violation
 		code == "42883", // operator does not exist, such as like on a type without text cast
-		code == "428C9": // value given for a GENERATED ALWAYS column
+		code == "428C9", // value given for a GENERATED ALWAYS column
+		code == "P0001": // RAISE EXCEPTION in a function: its message is meant for the caller
 		kind = tables.ErrInvalidInput
 	default:
 		return err

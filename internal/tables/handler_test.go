@@ -36,6 +36,15 @@ func (database *fakeDatabase) Table(_ context.Context, name string) (query.Table
 	return todos, nil
 }
 
+var addTodo = query.Function{Schema: "public", Name: "add_todo", Arguments: []query.Argument{{Name: "title", Type: "text"}}}
+
+func (database *fakeDatabase) Functions(_ context.Context, name string) ([]query.Function, error) {
+	if name != "add_todo" {
+		return nil, tables.ErrFunctionNotFound
+	}
+	return []query.Function{addTodo}, nil
+}
+
 func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, statement query.Statement) ([]byte, error) {
 	database.ran = append(database.ran, statement)
 	database.lastCaller = caller
@@ -224,5 +233,50 @@ func TestRejectsBodiesOverOneMebibyte(t *testing.T) {
 	recorder := serve(t, database, http.MethodPost, "/todos", body, signedInAlice)
 
 	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
+	assert.Empty(t, database.ran)
+}
+
+func TestCallsAFunctionWithItsNamedArguments(t *testing.T) {
+	database := &fakeDatabase{result: `{"id":1}`}
+
+	recorder := serve(t, database, http.MethodPost, "/rpc/add_todo", `{"title":"milk"}`, map[string]string{tables.RoleHeader: "anon"})
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.JSONEq(t, `{"id":1}`, recorder.Body.String())
+	require.Len(t, database.ran, 1)
+	assert.Equal(t, []any{`{"title":"milk"}`}, database.ran[0].Arguments)
+	assert.Equal(t, tables.Caller{Role: "anon"}, database.lastCaller)
+}
+
+func TestReportsUnknownFunctionsAndBadArgumentsWithoutRunningAnything(t *testing.T) {
+	tests := []struct {
+		name         string
+		target       string
+		body         string
+		expectedCode int
+		expectedErr  string
+	}{
+		{name: "unknown function", target: "/rpc/drop_everything", body: `{}`, expectedCode: http.StatusNotFound, expectedErr: "not_found"},
+		{name: "unknown argument", target: "/rpc/add_todo", body: `{"title":"x","owner":"me"}`, expectedCode: http.StatusBadRequest, expectedErr: "invalid_query"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{}
+
+			recorder := serve(t, database, http.MethodPost, test.target, test.body, map[string]string{tables.RoleHeader: "anon"})
+
+			assert.Equal(t, test.expectedCode, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), test.expectedErr)
+			assert.Empty(t, database.ran)
+		})
+	}
+}
+
+func TestRefusesFunctionCallsWithoutAnIdentity(t *testing.T) {
+	database := &fakeDatabase{}
+
+	recorder := serve(t, database, http.MethodPost, "/rpc/add_todo", `{"title":"milk"}`, nil)
+
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 	assert.Empty(t, database.ran)
 }

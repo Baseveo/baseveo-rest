@@ -1,6 +1,6 @@
 # baseveo-rest
 
-API REST sur les tables et vues d'un schéma Postgres. Chaque requête s'exécute avec le rôle Postgres de l'appelant, pour que les politiques de sécurité au niveau des lignes (RLS) s'appliquent.
+API REST sur les tables, vues et fonctions d'un schéma Postgres. Chaque requête s'exécute avec le rôle Postgres de l'appelant, pour que les politiques de sécurité au niveau des lignes (RLS) s'appliquent.
 
 Fait partie de Baseveo, une plateforme backend-as-a-service open source. Vue d'ensemble des services : `baseveo-docs/architecture.md`. Choix de conception : `baseveo-docs/decisions/0004-api-rest.md`.
 
@@ -14,8 +14,9 @@ Le gateway publie le service sous `/rest/v1` et retire ce préfixe. Il fournit a
 | `POST /{table}` | insère un objet JSON ou un tableau d'objets | 201 |
 | `PATCH /{table}?filtres` | met à jour les lignes filtrées avec un objet JSON | 200 |
 | `DELETE /{table}?filtres` | supprime les lignes filtrées | 200 |
+| `POST /rpc/{fonction}` | appelle une fonction avec un objet JSON d'arguments nommés | 200 |
 
-Chaque méthode répond un tableau JSON des lignes concernées. `PATCH` et `DELETE` exigent au moins un filtre.
+Chaque méthode sur une table répond un tableau JSON des lignes concernées. `PATCH` et `DELETE` exigent au moins un filtre.
 
 ### Paramètres
 
@@ -34,9 +35,21 @@ PATCH /rest/v1/todos?id=eq.4     {"done":true}
 
 Dans un insert en lot, une colonne absente d'une ligne prend sa valeur par défaut, même si d'autres lignes la renseignent.
 
+### Fonctions
+
+`POST /rpc/add_todo` avec `{"title": "lait"}` appelle `add_todo(title => 'lait')`. Les arguments sont passés par leur nom et convertis dans le type déclaré par Postgres ; un argument absent prend sa valeur par défaut. Quand une fonction a plusieurs versions, la version appelée est celle dont les noms d'arguments correspondent exactement à ceux envoyés (arguments avec défaut facultatifs).
+
+La réponse dépend du type de retour :
+
+- `RETURNS SETOF ...` ou `RETURNS TABLE (...)` : un tableau JSON, vide s'il n'y a aucune ligne ;
+- `RETURNS void` : `null` ;
+- autre type : la valeur JSON, un objet pour un type ligne ou des paramètres `OUT`.
+
+`/rpc` n'accepte aucun paramètre d'URL : filtrer, trier et paginer dans la fonction elle-même. Ne sont pas appelables : les procédures, les agrégats, les fonctions variadiques, celles dont un argument n'a pas de nom, et celles qui prennent ou renvoient des types internes (déclencheurs). `RAISE EXCEPTION` dans une fonction donne `invalid_input` (400) avec son message.
+
 ### Erreurs
 
-`{"error", "message"}` avec : `missing_identity` (401), `not_found` (404), `invalid_query` (400, paramètres ou corps invalides), `invalid_input` (400, refusé par Postgres : type, NOT NULL, CHECK), `permission_denied` (403, droits ou RLS), `conflict` (409, clé unique ou étrangère), `body_too_large` (413, au-delà de 1 Mio), `statement_timeout` (503).
+`{"error", "message"}` avec : `missing_identity` (401), `not_found` (404, table ou fonction inconnue), `invalid_query` (400, paramètres ou corps invalides), `invalid_input` (400, refusé par Postgres : type, NOT NULL, CHECK), `permission_denied` (403, droits ou RLS), `conflict` (409, clé unique ou étrangère), `body_too_large` (413, au-delà de 1 Mio), `statement_timeout` (503).
 
 ## Rendre une table accessible
 
@@ -57,6 +70,21 @@ CREATE POLICY own_todos ON todos
 ```
 
 Une vue s'exécute avec les droits de son propriétaire et contourne la RLS : créer les vues exposées avec `WITH (security_invoker = true)`.
+
+## Rendre une fonction appelable
+
+Postgres accorde `EXECUTE` à `PUBLIC` à la création de chaque fonction : sans précaution, `anon` peut appeler toute fonction du schéma exposé. Retirer ce droit, puis l'accorder aux rôles voulus :
+
+```sql
+CREATE FUNCTION add_todo(title text) RETURNS todos
+    LANGUAGE sql AS $$ INSERT INTO todos (title) VALUES (title) RETURNING * $$;
+REVOKE EXECUTE ON FUNCTION add_todo(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION add_todo(text) TO authenticated;
+```
+
+Pour l'appliquer à toutes les fonctions créées ensuite par ce rôle : `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`.
+
+Une fonction s'exécute avec le rôle de l'appelant, donc sous la RLS. Une fonction `SECURITY DEFINER` s'exécute avec les droits de son propriétaire et contourne la RLS : la réserver aux cas qui l'exigent, vérifier l'appelant avec `baseveo.user_id()` à l'intérieur, et fixer son `search_path` (`SET search_path = ''` et noms qualifiés).
 
 ## Configuration
 
@@ -88,7 +116,8 @@ docker stop baseveo-rest-test-db
 
 - Relations imbriquées dans `select`, renommage et cast de colonnes, filtres `or`.
 - Upsert, `Prefer: return=minimal`, comptage du total (`Content-Range`).
-- Appel de fonctions (`/rpc/...`) et spec OpenAPI générée depuis le schéma.
+- `/rpc` : appel en `GET` (fonctions `STABLE`), filtres sur le résultat, arguments variadiques.
+- Spec OpenAPI générée depuis le schéma.
 
 ## Licence
 

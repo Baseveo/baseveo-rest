@@ -36,9 +36,24 @@ func (handler *Handler) Register(router *http.ServeMux) {
 	router.HandleFunc("POST /{table}", handler.insert)
 	router.HandleFunc("PATCH /{table}", handler.update)
 	router.HandleFunc("DELETE /{table}", handler.remove)
+	router.HandleFunc("POST /rpc/{function}", handler.call)
 }
 
 type statementBuilder func(table query.Table, parameters url.Values, body []byte) (query.Statement, error)
+
+// preparer looks up what a request targets and builds the statement to run.
+type preparer func(request *http.Request, body []byte) (query.Statement, error)
+
+// onTable looks the table of the path up in the catalog, then builds the statement with build.
+func (handler *Handler) onTable(build statementBuilder) preparer {
+	return func(request *http.Request, body []byte) (query.Statement, error) {
+		table, err := handler.database.Table(request.Context(), request.PathValue("table"))
+		if err != nil {
+			return query.Statement{}, err
+		}
+		return build(table, request.URL.Query(), body)
+	}
+}
 
 type errorResponse struct {
 	Error   string `json:"error"`
@@ -46,26 +61,38 @@ type errorResponse struct {
 }
 
 func (handler *Handler) read(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, false, func(table query.Table, parameters url.Values, _ []byte) (query.Statement, error) {
+	handler.serve(writer, request, http.StatusOK, false, handler.onTable(func(table query.Table, parameters url.Values, _ []byte) (query.Statement, error) {
 		return query.BuildRead(table, parameters, handler.maxRows)
-	})
+	}))
 }
 
 func (handler *Handler) insert(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusCreated, true, query.BuildInsert)
+	handler.serve(writer, request, http.StatusCreated, true, handler.onTable(query.BuildInsert))
 }
 
 func (handler *Handler) update(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, true, query.BuildUpdate)
+	handler.serve(writer, request, http.StatusOK, true, handler.onTable(query.BuildUpdate))
 }
 
 func (handler *Handler) remove(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, false, func(table query.Table, parameters url.Values, _ []byte) (query.Statement, error) {
+	handler.serve(writer, request, http.StatusOK, false, handler.onTable(func(table query.Table, parameters url.Values, _ []byte) (query.Statement, error) {
 		return query.BuildDelete(table, parameters)
+	}))
+}
+
+// call runs a function of the API schema with the named arguments of the JSON body. Postgres
+// checks that the caller's role may execute it.
+func (handler *Handler) call(writer http.ResponseWriter, request *http.Request) {
+	handler.serve(writer, request, http.StatusOK, true, func(request *http.Request, body []byte) (query.Statement, error) {
+		versions, err := handler.database.Functions(request.Context(), request.PathValue("function"))
+		if err != nil {
+			return query.Statement{}, err
+		}
+		return query.BuildCall(versions, request.URL.Query(), body)
 	})
 }
 
-func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request, successStatus int, readsBody bool, build statementBuilder) {
+func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request, successStatus int, readsBody bool, prepare preparer) {
 	caller, identified := callerFrom(request)
 	if !identified {
 		writeError(writer, http.StatusUnauthorized, "missing_identity", "requests must come through the gateway")
@@ -87,22 +114,18 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		}
 	}
 
-	table, err := handler.database.Table(request.Context(), request.PathValue("table"))
-	if errors.Is(err, ErrTableNotFound) {
+	statement, err := prepare(request, body)
+	switch {
+	case errors.Is(err, ErrTableNotFound):
 		writeError(writer, http.StatusNotFound, "not_found", "no table or view with this name")
 		return
-	}
-	if err != nil {
-		writeInternalError(writer, request, err)
+	case errors.Is(err, ErrFunctionNotFound):
+		writeError(writer, http.StatusNotFound, "not_found", "no callable function with this name")
 		return
-	}
-
-	statement, err := build(table, request.URL.Query(), body)
-	if errors.Is(err, query.ErrInvalidQuery) {
+	case errors.Is(err, query.ErrInvalidQuery):
 		writeError(writer, http.StatusBadRequest, "invalid_query", err.Error())
 		return
-	}
-	if err != nil {
+	case err != nil:
 		writeInternalError(writer, request, err)
 		return
 	}
