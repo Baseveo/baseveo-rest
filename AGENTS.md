@@ -9,6 +9,7 @@ Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rô
 - `make lint` : golangci-lint v2, fichiers `integration` compris
 - `make check` : lint, tests unitaires et compilation, à lancer avant de rendre une modification
 - CI (`.github/workflows/check.yml`, à chaque push sur `main` et pull request) : lint, `make test build`, puis `make test-integration` sur un Postgres 18 jetable
+- Release (`.github/workflows/release.yml`, à chaque tag `v*.*.*`) : image amd64 et arm64 poussée sur `ghcr.io/baseveo/baseveo-rest`, voir `baseveo-docs/releasing.md`
 
 ## Structure
 
