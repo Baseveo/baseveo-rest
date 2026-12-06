@@ -91,6 +91,7 @@ Une fonction s'exécute avec le rôle de l'appelant, donc sous la RLS. Une fonct
 | Variable | Défaut | Rôle |
 | --- | --- | --- |
 | `DATABASE_URL` | obligatoire | Connexion en superutilisateur au premier démarrage, qui crée les rôles |
+| `GATEWAY_SECRET` | obligatoire | Secret propre au service, que le gateway envoie dans `X-Baseveo-Gateway-Secret` ; 32 octets au moins. Sans lui, toute route sauf `/healthz` répond 401 |
 | `DB_SCHEMA` | `public` | Schéma exposé ; `auth`, `rest`, `storage` et `baseveo` sont refusés |
 | `MAX_ROWS` | `1000` | Lignes maximum par lecture |
 | `STATEMENT_TIMEOUT` | `10s` | Durée maximum d'une requête SQL |

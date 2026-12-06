@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/baseveo/baseveo-go/gatewayauth"
 )
 
 // internalSchemas hold Baseveo's own data and must never be exposed through the API.
@@ -14,8 +16,10 @@ var internalSchemas = []string{"auth", "rest", "storage", "baseveo", "pg_catalog
 
 // Config holds the rest service settings.
 type Config struct {
-	Port             string
-	DatabaseURL      string
+	Port        string
+	DatabaseURL string
+	// GatewaySecret is what the gateway sends to show that a request comes from it.
+	GatewaySecret    string
 	Schema           string
 	MaxRows          int
 	StatementTimeout time.Duration
@@ -26,12 +30,16 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	var problems []error
 
 	settings := Config{
-		Port:        valueOr(lookup, "PORT", "8002"),
-		DatabaseURL: valueOr(lookup, "DATABASE_URL", ""),
-		Schema:      valueOr(lookup, "DB_SCHEMA", "public"),
+		Port:          valueOr(lookup, "PORT", "8002"),
+		DatabaseURL:   valueOr(lookup, "DATABASE_URL", ""),
+		GatewaySecret: valueOr(lookup, "GATEWAY_SECRET", ""),
+		Schema:        valueOr(lookup, "DB_SCHEMA", "public"),
 	}
 	if settings.DatabaseURL == "" {
 		problems = append(problems, errors.New("DATABASE_URL is required"))
+	}
+	if len(settings.GatewaySecret) < gatewayauth.MinimumSecretBytes {
+		problems = append(problems, fmt.Errorf("GATEWAY_SECRET must be at least %d bytes", gatewayauth.MinimumSecretBytes))
 	}
 	if slices.Contains(internalSchemas, settings.Schema) {
 		problems = append(problems, fmt.Errorf("DB_SCHEMA must not be the internal schema %q", settings.Schema))

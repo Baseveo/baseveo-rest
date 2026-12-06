@@ -31,3 +31,4 @@ Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rô
 - Tests unitaires table-driven avec testify ; ceux de `internal/query` comparent le SQL et les arguments exacts.
 - Une nouvelle migration est un nouveau fichier `NNNN_nom.sql` ; ne jamais modifier une migration déjà livrée.
 - Le lanceur de migrations (`migrate`) et l'exécution avec le rôle de l'appelant (`callerrole`) viennent de `github.com/baseveo/baseveo-go`, vendorisé dans `vendor/` : après un nouveau tag de baseveo-go, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && go mod vendor`.
+- Toutes les routes sauf `GET /healthz` s'enregistrent sur le mux `api`, enveloppé par `gatewayauth` (baseveo-go) : rien d'autre sur le mux racine, sinon la route accepte des en-têtes d'identité de n'importe qui.
