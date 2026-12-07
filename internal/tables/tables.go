@@ -81,6 +81,9 @@ func (databaseError *DatabaseError) Unwrap() error {
 type Caller struct {
 	Role   string
 	UserID string
+	// UserMetadata and AppMetadata are the JSON objects of the caller's token, empty without one.
+	UserMetadata string
+	AppMetadata  string
 }
 
 // Database looks tables up and runs statements as a caller.

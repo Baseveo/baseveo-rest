@@ -18,8 +18,10 @@ import (
 
 // Identity headers set by the gateway, which removes any value a client sends.
 const (
-	RoleHeader   = "X-Baseveo-Role"
-	UserIDHeader = "X-Baseveo-User-Id"
+	RoleHeader         = "X-Baseveo-Role"
+	UserIDHeader       = "X-Baseveo-User-Id"
+	UserMetadataHeader = "X-Baseveo-User-Metadata"
+	AppMetadataHeader  = "X-Baseveo-App-Metadata"
 )
 
 const maximumRequestBodyBytes = 1 << 20
@@ -228,7 +230,12 @@ func contentRange(offset int, result Result) string {
 
 // callerFrom trusts the identity headers because only the gateway can reach this service.
 func callerFrom(request *http.Request) (Caller, bool) {
-	caller := Caller{Role: request.Header.Get(RoleHeader), UserID: request.Header.Get(UserIDHeader)}
+	caller := Caller{
+		Role:         request.Header.Get(RoleHeader),
+		UserID:       request.Header.Get(UserIDHeader),
+		UserMetadata: request.Header.Get(UserMetadataHeader),
+		AppMetadata:  request.Header.Get(AppMetadataHeader),
+	}
 	switch caller.Role {
 	case RoleAnon, RoleServiceRole:
 		return caller, true

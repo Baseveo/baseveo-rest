@@ -148,7 +148,7 @@ func (database *Database) readKeys(ctx context.Context, table *query.Table) erro
 // A count runs in the same transaction, so it sees the same rows as the read.
 func (database *Database) Run(ctx context.Context, caller tables.Caller, statement query.Statement) (tables.Result, error) {
 	var result tables.Result
-	err := callerrole.Run(ctx, database.pool, callerrole.Caller{Role: caller.Role, UserID: caller.UserID}, database.statementTimeout, func(transaction pgx.Tx) error {
+	err := callerrole.Run(ctx, database.pool, callerrole.Caller{Role: caller.Role, UserID: caller.UserID, UserMetadata: caller.UserMetadata, AppMetadata: caller.AppMetadata}, database.statementTimeout, func(transaction pgx.Tx) error {
 		var body *string
 		row := transaction.QueryRow(ctx, statement.SQL, statement.Arguments...)
 		var err error

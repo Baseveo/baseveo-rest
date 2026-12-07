@@ -114,7 +114,7 @@ Erreurs de Postgres : `code` (SQLSTATE), `hint`, `table`, `column`, `constraint`
 
 ## Rendre une table accessible
 
-Le service crée au démarrage les rôles `anon`, `authenticated` et `service_role`, et les fonctions `baseveo.user_id()` et `baseveo.role()`. Une nouvelle table n'est accessible qu'à `service_role` ; pour les autres rôles, il faut l'accorder et l'encadrer par des politiques :
+Le service crée au démarrage les rôles `anon`, `authenticated` et `service_role`, et les fonctions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` et `baseveo.app_metadata()` (les objets du jeton en `jsonb`, `{}` sans jeton). Une nouvelle table n'est accessible qu'à `service_role` ; pour les autres rôles, il faut l'accorder et l'encadrer par des politiques :
 
 ```sql
 CREATE TABLE todos (
@@ -128,6 +128,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON todos TO authenticated;
 CREATE POLICY own_todos ON todos
     USING (owner = baseveo.user_id())
     WITH CHECK (owner = baseveo.user_id());
+```
+
+Seul `app_metadata`, que `service_role` écrit seul, convient pour décider d'un accès ; l'utilisateur écrit `user_metadata` comme il veut. Par exemple, pour réserver une table aux abonnés :
+
+```sql
+CREATE POLICY paying_readers ON reports FOR SELECT
+    USING (baseveo.app_metadata()->>'plan' = 'pro');
 ```
 
 Une vue s'exécute avec les droits de son propriétaire et contourne la RLS : créer les vues exposées avec `WITH (security_invoker = true)`.
