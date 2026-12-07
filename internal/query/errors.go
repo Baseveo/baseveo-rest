@@ -26,6 +26,11 @@ const (
 	ReasonAmbiguousVersion       = "ambiguous_version"
 	ReasonSelectWithMinimal      = "select_with_minimal_return"
 	ReasonMalformedLogicalFilter = "malformed_logical_filter"
+	ReasonMalformedSelect        = "malformed_select"
+	ReasonUnknownRelationship    = "unknown_relationship"
+	ReasonAmbiguousRelationship  = "ambiguous_relationship"
+	ReasonTooManyRelationships   = "too_many_relationships"
+	ReasonRelationsOnWrite       = "relations_on_write"
 
 	ReasonOnConflictWithoutResolution = "on_conflict_without_resolution"
 	ReasonMissingConflictTarget       = "missing_conflict_target"

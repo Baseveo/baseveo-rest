@@ -26,6 +26,21 @@ type Table struct {
 	// PrimaryKey lists the columns of the primary key, in key order; empty for a view or a
 	// table without one.
 	PrimaryKey []string
+	// UniqueKeys lists the column sets of the primary key and of every unique constraint.
+	UniqueKeys [][]string
+	// ForeignKeys lists the foreign keys between this table and the tables of its schema, in
+	// both directions: those of the table, and those of other tables that reference it.
+	ForeignKeys []ForeignKey
+}
+
+// ForeignKey is a foreign key constraint: Columns of Table reference ReferencedColumns of
+// ReferencedTable, in the same order.
+type ForeignKey struct {
+	Name              string
+	Table             string
+	Columns           []string
+	ReferencedTable   string
+	ReferencedColumns []string
 }
 
 // Statement is SQL text with its bound arguments. It returns one row: the JSON result as text,

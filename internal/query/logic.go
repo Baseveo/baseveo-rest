@@ -10,8 +10,8 @@ import (
 var logicalParameters = []string{"or", "and", "not.or", "not.and"}
 
 // logical turns one or/and parameter into a condition in parentheses.
-func (statement *builder) logical(table Table, name, value string) (string, error) {
-	parser := &logicalParser{statement: statement, table: table, parameter: name, text: value}
+func (statement *builder) logical(table Table, qualifier, name, value string) (string, error) {
+	parser := &logicalParser{statement: statement, table: table, qualifier: qualifier, parameter: name, text: value}
 	operator, negated := strings.CutPrefix(name, "not.")
 	condition, err := parser.group(operator)
 	if err != nil {
@@ -31,6 +31,7 @@ func (statement *builder) logical(table Table, name, value string) (string, erro
 type logicalParser struct {
 	statement *builder
 	table     Table
+	qualifier string
 	parameter string
 	text      string
 	index     int
@@ -100,7 +101,7 @@ func (parser *logicalParser) item() (string, error) {
 	expressionStart := parser.index
 	expression := parser.expression()
 
-	condition, err := parser.statement.condition(column, unquoteValue(expression))
+	condition, err := parser.statement.condition(parser.qualifier, column, unquoteValue(expression))
 	var queryError *Error
 	if errors.As(err, &queryError) {
 		queryError.Parameter = parser.parameter

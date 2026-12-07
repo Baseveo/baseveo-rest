@@ -60,6 +60,9 @@ func (handler *Handler) onTable(build statementBuilder) preparer {
 		if err != nil {
 			return query.Statement{}, err
 		}
+		options.Related = func(name string) (query.Table, error) {
+			return handler.database.Table(request.Context(), name)
+		}
 		return build(table, request.URL.Query(), body, options)
 	}
 }

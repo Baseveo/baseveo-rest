@@ -10,6 +10,8 @@ type Options struct {
 	Count CountMode
 	// Resolution turns an insert into an upsert: ResolutionMerge or ResolutionIgnore.
 	Resolution string
+	// Related describes another table of the schema, for the relations a select embeds.
+	Related func(name string) (Table, error)
 	// Single asks for exactly one row, sent as an object. A statement that does not return
 	// exactly one row is rolled back.
 	Single bool

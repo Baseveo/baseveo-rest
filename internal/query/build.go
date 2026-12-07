@@ -42,15 +42,23 @@ var isValues = map[string]string{
 func BuildRead(table Table, parameters url.Values, maxRows int, options Options) (Statement, error) {
 	statement := &builder{}
 
-	columns, err := selectList(table, parameters.Get("select"))
+	items, err := selectItems(parameters.Get("select"))
 	if err != nil {
 		return Statement{}, err
 	}
-	where, err := statement.where(table, parameters, readParameters)
+	current, err := (&planner{related: options.Related}).plan(table, items, parameters, "")
 	if err != nil {
 		return Statement{}, err
 	}
-	order, err := orderBy(table, parameters.Get("order"))
+	columns, err := statement.selectExpressions(current, "", table.identifier())
+	if err != nil {
+		return Statement{}, err
+	}
+	where, err := statement.readWhere(current)
+	if err != nil {
+		return Statement{}, err
+	}
+	order, err := orderBy(table, "", parameters.Get("order"))
 	if err != nil {
 		return Statement{}, err
 	}
@@ -66,8 +74,13 @@ func BuildRead(table Table, parameters url.Values, maxRows int, options Options)
 	source := " FROM " + table.identifier() + where
 	var count *Count
 	if options.Count != CountNone {
-		// Taken before LIMIT and OFFSET are bound, so the count binds only the filters' values.
-		count = &Count{Mode: options.Count, Source: source, Arguments: slices.Clone(statement.arguments), ExactUpTo: maxRows}
+		// Built again on its own, so that it binds only the values of the filters.
+		counting := &builder{}
+		countWhere, err := counting.readWhere(current)
+		if err != nil {
+			return Statement{}, err
+		}
+		count = &Count{Mode: options.Count, Source: " FROM " + table.identifier() + countWhere, Arguments: counting.arguments, ExactUpTo: maxRows}
 	}
 	statement.sql = fmt.Sprintf(
 		"SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT %s%s%s LIMIT %s OFFSET %s) AS selected",
@@ -266,6 +279,20 @@ var (
 type builder struct {
 	sql       string
 	arguments []any
+	// aliases numbers the FROM aliases of relation subqueries.
+	aliases int
+}
+
+// readWhere is the WHERE clause of a read: its filters and its inner relations.
+func (statement *builder) readWhere(current level) (string, error) {
+	conditions, err := statement.levelConditions(current, "", readParameters)
+	if err != nil {
+		return "", err
+	}
+	if len(conditions) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conditions, " AND "), nil
 }
 
 func (statement *builder) bind(value any) string {
@@ -300,7 +327,19 @@ func (statement *builder) where(table Table, parameters url.Values, reserved []s
 	if err := rejectUnexpected(parameters, reserved, true); err != nil {
 		return "", err
 	}
+	conditions, err := statement.conditions(table, "", parameters, reserved)
+	if err != nil {
+		return "", err
+	}
+	if len(conditions) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conditions, " AND "), nil
+}
 
+// conditions turns the filters among parameters into SQL conditions on the columns of table,
+// qualified by qualifier (a FROM alias) unless it is empty.
+func (statement *builder) conditions(table Table, qualifier string, parameters url.Values, reserved []string) ([]string, error) {
 	var conditions []string
 	// Sorted, so the same request always gives the same SQL and reuses the prepared statement.
 	for _, name := range slices.Sorted(maps.Keys(parameters)) {
@@ -309,9 +348,9 @@ func (statement *builder) where(table Table, parameters url.Values, reserved []s
 		}
 		if slices.Contains(logicalParameters, name) {
 			for _, value := range parameters[name] {
-				condition, err := statement.logical(table, name, value)
+				condition, err := statement.logical(table, qualifier, name, value)
 				if err != nil {
-					return "", err
+					return nil, err
 				}
 				conditions = append(conditions, condition)
 			}
@@ -319,25 +358,30 @@ func (statement *builder) where(table Table, parameters url.Values, reserved []s
 		}
 		column, found := table.column(name)
 		if !found {
-			return "", unknownColumn(table, fmt.Sprintf("unknown column %q", name), name, name, 0)
+			return nil, unknownColumn(table, fmt.Sprintf("unknown column %q", name), name, name, 0)
 		}
 		for _, expression := range parameters[name] {
-			condition, err := statement.condition(column, expression)
+			condition, err := statement.condition(qualifier, column, expression)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			conditions = append(conditions, condition)
 		}
 	}
-	if len(conditions) == 0 {
-		return "", nil
+	return conditions, nil
+}
+
+// columnReference names a column, qualified by a FROM alias unless qualifier is empty.
+func columnReference(qualifier, name string) string {
+	if qualifier == "" {
+		return quoteIdentifier(name)
 	}
-	return " WHERE " + strings.Join(conditions, " AND "), nil
+	return qualifier + "." + quoteIdentifier(name)
 }
 
 // condition turns one filter value, such as "not.in.(1,2)", into SQL. Errors point at the
 // character of the value where reading failed.
-func (statement *builder) condition(column Column, original string) (string, error) {
+func (statement *builder) condition(qualifier string, column Column, original string) (string, error) {
 	expression, negated := strings.CutPrefix(original, "not.")
 	operatorPosition := positionAfter(original[:len(original)-len(expression)])
 	operator, value, found := strings.Cut(expression, ".")
@@ -352,7 +396,7 @@ func (statement *builder) condition(column Column, original string) (string, err
 	}
 	valuePosition := operatorPosition + utf8.RuneCountInString(operator) + 1
 
-	name := quoteIdentifier(column.Name)
+	name := columnReference(qualifier, column.Name)
 	var condition string
 	switch operator {
 	case "eq", "neq", "gt", "gte", "lt", "lte":
@@ -414,27 +458,37 @@ func rejectUnexpected(parameters url.Values, allowed []string, allowFilters bool
 	return nil
 }
 
-func selectList(table Table, value string) (string, error) {
-	if value == "" || value == "*" {
-		return "*", nil
+// selectItems reads a select list; an empty one means every column.
+func selectItems(value string) ([]selectItem, error) {
+	if value == "" {
+		return []selectItem{{name: "*"}}, nil
 	}
-	var columns []string
-	offset := 0
-	for item := range strings.SplitSeq(value, ",") {
-		name := strings.TrimSpace(item)
-		column, found := table.column(name)
-		if !found {
-			position := positionAfter(value[:offset+strings.Index(item, name)])
-			return "", unknownColumn(table, fmt.Sprintf("unknown column %q in select", name), "select", name, position)
+	return parseSelect(value)
+}
+
+// selectList writes the columns a write returns. Writes do not embed relations yet.
+func selectList(table Table, value string) (string, error) {
+	items, err := selectItems(value)
+	if err != nil {
+		return "", err
+	}
+	for _, item := range items {
+		if item.embedded {
+			return "", &Error{
+				Reason: ReasonRelationsOnWrite, Parameter: "select", Position: item.position,
+				Message: "writes cannot embed relationships yet: read the rows again with GET",
+			}
 		}
-		columns = append(columns, quoteIdentifier(column.Name))
-		offset += len(item) + 1
+	}
+	columns, err := columnsOf(table, "", items)
+	if err != nil {
+		return "", err
 	}
 	return strings.Join(columns, ", "), nil
 }
 
 // orderBy parses "column[.asc|.desc][.nullsfirst|.nullslast]" items separated by commas.
-func orderBy(table Table, value string) (string, error) {
+func orderBy(table Table, qualifier, value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
@@ -449,7 +503,7 @@ func orderBy(table Table, value string) (string, error) {
 		if !found {
 			return "", unknownColumn(table, fmt.Sprintf("unknown column %q in order", parts[0]), "order", parts[0], positionAfter(value[:partOffset]))
 		}
-		clause := quoteIdentifier(column.Name)
+		clause := columnReference(qualifier, column.Name)
 		previous := parts[0]
 		for _, modifier := range parts[1:] {
 			partOffset += len(previous) + 1

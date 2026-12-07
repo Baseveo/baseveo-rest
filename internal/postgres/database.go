@@ -60,33 +60,87 @@ func (database *Database) Table(ctx context.Context, name string) (query.Table, 
 	if len(columns) == 0 {
 		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, name)
 	}
-	primaryKey, err := database.primaryKey(ctx, name)
-	if err != nil {
+	table := query.Table{Schema: database.schema, Name: name, Columns: columns}
+	if err := database.readKeys(ctx, &table); err != nil {
 		return query.Table{}, err
 	}
-	return query.Table{Schema: database.schema, Name: name, Columns: columns, PrimaryKey: primaryKey}, nil
+	return table, nil
 }
 
-// primaryKey reads the columns of a table's primary key, in key order; none for a view.
-func (database *Database) primaryKey(ctx context.Context, name string) ([]string, error) {
-	rows, err := database.pool.Query(ctx, `
-		SELECT attribute.attname
-		FROM pg_catalog.pg_index AS index
-		JOIN pg_catalog.pg_attribute AS attribute
-		  ON attribute.attrelid = index.indrelid AND attribute.attnum = ANY(index.indkey)
-		WHERE index.indrelid = (quote_ident($1) || '.' || quote_ident($2))::regclass
-		  AND index.indisprimary
-		ORDER BY array_position(index.indkey::int2[], attribute.attnum)`,
-		database.schema, name,
-	)
+// keysQuery lists the primary and unique keys of a table, columns in key order. Partial and
+// expression indexes are left out: they do not make a set of columns unique.
+const keysQuery = `
+	SELECT index.indisprimary,
+	       ARRAY(SELECT attribute.attname
+	             FROM unnest(index.indkey::int2[]) WITH ORDINALITY AS key(number, position)
+	             JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = index.indrelid AND attribute.attnum = key.number
+	             ORDER BY key.position)
+	FROM pg_catalog.pg_index AS index
+	WHERE index.indrelid = (quote_ident($1) || '.' || quote_ident($2))::regclass
+	  AND index.indisunique AND index.indpred IS NULL AND index.indexprs IS NULL
+	ORDER BY NOT index.indisprimary, index.indexrelid`
+
+// foreignKeysQuery lists the foreign keys between a table and the tables of its schema, in both
+// directions, columns in key order.
+const foreignKeysQuery = `
+	SELECT constraint_row.conname, source.relname,
+	       ARRAY(SELECT attribute.attname
+	             FROM unnest(constraint_row.conkey) WITH ORDINALITY AS key(number, position)
+	             JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = constraint_row.conrelid AND attribute.attnum = key.number
+	             ORDER BY key.position),
+	       target.relname,
+	       ARRAY(SELECT attribute.attname
+	             FROM unnest(constraint_row.confkey) WITH ORDINALITY AS key(number, position)
+	             JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = constraint_row.confrelid AND attribute.attnum = key.number
+	             ORDER BY key.position)
+	FROM pg_catalog.pg_constraint AS constraint_row
+	JOIN pg_catalog.pg_class AS source ON source.oid = constraint_row.conrelid
+	JOIN pg_catalog.pg_namespace AS source_namespace ON source_namespace.oid = source.relnamespace
+	JOIN pg_catalog.pg_class AS target ON target.oid = constraint_row.confrelid
+	JOIN pg_catalog.pg_namespace AS target_namespace ON target_namespace.oid = target.relnamespace
+	WHERE constraint_row.contype = 'f'
+	  AND source_namespace.nspname = $1 AND target_namespace.nspname = $1
+	  AND (source.relname = $2 OR target.relname = $2)
+	ORDER BY constraint_row.conname`
+
+// readKeys reads the primary, unique and foreign keys of a table, for upserts and relations.
+func (database *Database) readKeys(ctx context.Context, table *query.Table) error {
+	rows, err := database.pool.Query(ctx, keysQuery, database.schema, table.Name)
 	if err != nil {
-		return nil, fmt.Errorf("read primary key: %w", err)
+		return fmt.Errorf("read keys: %w", err)
 	}
-	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	type key struct {
+		primary bool
+		columns []string
+	}
+	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (key, error) {
+		var found key
+		err := row.Scan(&found.primary, &found.columns)
+		return found, err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read primary key: %w", err)
+		return fmt.Errorf("read keys: %w", err)
 	}
-	return columns, nil
+	for _, found := range keys {
+		if found.primary {
+			table.PrimaryKey = found.columns
+		}
+		table.UniqueKeys = append(table.UniqueKeys, found.columns)
+	}
+
+	rows, err = database.pool.Query(ctx, foreignKeysQuery, database.schema, table.Name)
+	if err != nil {
+		return fmt.Errorf("read foreign keys: %w", err)
+	}
+	table.ForeignKeys, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (query.ForeignKey, error) {
+		var foreignKey query.ForeignKey
+		err := row.Scan(&foreignKey.Name, &foreignKey.Table, &foreignKey.Columns, &foreignKey.ReferencedTable, &foreignKey.ReferencedColumns)
+		return foreignKey, err
+	})
+	if err != nil {
+		return fmt.Errorf("read foreign keys: %w", err)
+	}
+	return nil
 }
 
 // Run executes the statement in its own transaction, as the caller's role and with the caller's
