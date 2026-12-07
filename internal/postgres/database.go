@@ -60,7 +60,33 @@ func (database *Database) Table(ctx context.Context, name string) (query.Table, 
 	if len(columns) == 0 {
 		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, name)
 	}
-	return query.Table{Schema: database.schema, Name: name, Columns: columns}, nil
+	primaryKey, err := database.primaryKey(ctx, name)
+	if err != nil {
+		return query.Table{}, err
+	}
+	return query.Table{Schema: database.schema, Name: name, Columns: columns, PrimaryKey: primaryKey}, nil
+}
+
+// primaryKey reads the columns of a table's primary key, in key order; none for a view.
+func (database *Database) primaryKey(ctx context.Context, name string) ([]string, error) {
+	rows, err := database.pool.Query(ctx, `
+		SELECT attribute.attname
+		FROM pg_catalog.pg_index AS index
+		JOIN pg_catalog.pg_attribute AS attribute
+		  ON attribute.attrelid = index.indrelid AND attribute.attnum = ANY(index.indkey)
+		WHERE index.indrelid = (quote_ident($1) || '.' || quote_ident($2))::regclass
+		  AND index.indisprimary
+		ORDER BY array_position(index.indkey::int2[], attribute.attnum)`,
+		database.schema, name,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("read primary key: %w", err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read primary key: %w", err)
+	}
+	return columns, nil
 }
 
 // Run executes the statement in its own transaction, as the caller's role and with the caller's

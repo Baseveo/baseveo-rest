@@ -23,6 +23,9 @@ type Table struct {
 	Schema  string
 	Name    string
 	Columns []Column
+	// PrimaryKey lists the columns of the primary key, in key order; empty for a view or a
+	// table without one.
+	PrimaryKey []string
 }
 
 // Statement is SQL text with its bound arguments. It returns one row: the JSON result as text,

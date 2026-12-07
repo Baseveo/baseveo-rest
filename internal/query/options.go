@@ -8,10 +8,20 @@ type Options struct {
 	Minimal bool
 	// Count asks a read for the number of rows that pass its filters.
 	Count CountMode
+	// Resolution turns an insert into an upsert: ResolutionMerge or ResolutionIgnore.
+	Resolution string
 	// Single asks for exactly one row, sent as an object. A statement that does not return
 	// exactly one row is rolled back.
 	Single bool
 }
+
+// Resolutions of Prefer: resolution=…, for a row whose key already exists.
+const (
+	// ResolutionMerge updates the existing row with the columns sent.
+	ResolutionMerge = "merge-duplicates"
+	// ResolutionIgnore leaves the existing row as it is, and leaves it out of the response.
+	ResolutionIgnore = "ignore-duplicates"
+)
 
 // CountMode is how a read counts the rows that pass its filters.
 type CountMode string

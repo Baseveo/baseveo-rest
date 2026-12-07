@@ -25,6 +25,13 @@ const (
 	ReasonNoMatchingVersion    = "no_matching_version"
 	ReasonAmbiguousVersion     = "ambiguous_version"
 	ReasonSelectWithMinimal    = "select_with_minimal_return"
+
+	ReasonOnConflictWithoutResolution = "on_conflict_without_resolution"
+	ReasonMissingConflictTarget       = "missing_conflict_target"
+	ReasonMissingPrimaryKey           = "missing_primary_key"
+	ReasonInvalidPutFilter            = "invalid_put_filter"
+	ReasonIncompleteRow               = "incomplete_row"
+	ReasonPrimaryKeyMismatch          = "primary_key_mismatch"
 )
 
 // BodyParameter names the request body in Error.Parameter.

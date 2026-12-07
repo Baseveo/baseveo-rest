@@ -135,7 +135,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 				_, err := query.BuildInsert(todos, parameters(t, "limit=1"), []byte(`{"title":"milk"}`), query.Options{})
 				return err
 			},
-			expected: query.Error{Reason: query.ReasonUnexpectedParameter, Message: "limit is only accepted on GET", Parameter: "limit", Expected: []string{"select"}},
+			expected: query.Error{Reason: query.ReasonUnexpectedParameter, Message: "limit is only accepted on GET", Parameter: "limit", Expected: []string{"select", "on_conflict"}},
 		},
 		{
 			name: "update without a filter",

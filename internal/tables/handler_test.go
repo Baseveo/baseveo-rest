@@ -17,9 +17,10 @@ import (
 )
 
 var todos = query.Table{
-	Schema:  "public",
-	Name:    "todos",
-	Columns: []query.Column{{Name: "id", Type: "bigint"}, {Name: "title", Type: "text"}},
+	Schema:     "public",
+	Name:       "todos",
+	Columns:    []query.Column{{Name: "id", Type: "bigint"}, {Name: "title", Type: "text"}},
+	PrimaryKey: []string{"id"},
 }
 
 // fakeDatabase knows the todos table and records what it is asked to run.

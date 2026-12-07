@@ -98,7 +98,7 @@ func TestOtherPreferencesAreRefusedRatherThanIgnored(t *testing.T) {
 	}{
 		{
 			name: "count on a write", method: http.MethodPost, target: "/todos", prefer: "return=representation, count=exact", expected: "count=exact",
-			expectedAccepted: `["return=minimal","return=representation"]`,
+			expectedAccepted: `["resolution=ignore-duplicates","resolution=merge-duplicates","return=minimal","return=representation"]`,
 		},
 		{
 			name: "unknown return", method: http.MethodPatch, target: "/todos?id=eq.1", prefer: "return=headers-only", expected: "return=headers-only",
@@ -230,4 +230,35 @@ func TestMinimalWritesAnswerWithoutABody(t *testing.T) {
 			assert.True(t, database.ran[0].Minimal)
 		})
 	}
+}
+
+func TestUpsertsAreAcceptedOnInsertsOnly(t *testing.T) {
+	tests := []struct {
+		name           string
+		method         string
+		target         string
+		expectedStatus int
+	}{
+		{name: "insert", method: http.MethodPost, target: "/todos", expectedStatus: http.StatusCreated},
+		{name: "update", method: http.MethodPatch, target: "/todos?id=eq.1", expectedStatus: http.StatusBadRequest},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{result: `[]`}
+
+			recorder := serve(t, database, test.method, test.target, `{"title":"milk"}`, withHeader("Prefer", "resolution=merge-duplicates"))
+
+			assert.Equal(t, test.expectedStatus, recorder.Code, recorder.Body.String())
+		})
+	}
+}
+
+func TestPutRunsTheReplacementOfTheRow(t *testing.T) {
+	database := &fakeDatabase{result: `[{"id":1,"title":"milk"}]`, rows: 1}
+
+	recorder := serve(t, database, http.MethodPut, "/todos?id=eq.1", `{"id":1,"title":"milk"}`, signedInAlice)
+
+	assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Len(t, database.ran, 1)
+	assert.Contains(t, database.ran[0].SQL, `ON CONFLICT ("id") DO UPDATE`)
 }

@@ -79,6 +79,8 @@ func (database *Database) translate(ctx context.Context, err error) error {
 		code == "23514", // check violation
 		code == "42883", // operator does not exist, such as like on a type without text cast
 		code == "428C9", // value given for a GENERATED ALWAYS column
+		code == "21000", // cardinality violation, such as an upsert naming the same key twice
+		code == "42P10", // on_conflict columns that match no unique constraint
 		code == "P0001": // RAISE EXCEPTION in a function: its message is meant for the caller
 		kind = tables.ErrInvalidInput
 	default:

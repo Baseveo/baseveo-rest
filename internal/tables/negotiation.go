@@ -15,9 +15,13 @@ type preferenceValues map[string][]string
 
 // Preferences of each kind of route (decisions 0016 and 0017). Anything else is refused.
 var (
-	readPreferences  = preferenceValues{"count": {string(query.CountExact), string(query.CountPlanned), string(query.CountEstimated)}}
-	writePreferences = preferenceValues{"return": {"representation", "minimal"}}
-	callPreferences  = preferenceValues{"return": {"representation"}}
+	readPreferences   = preferenceValues{"count": {string(query.CountExact), string(query.CountPlanned), string(query.CountEstimated)}}
+	writePreferences  = preferenceValues{"return": {"representation", "minimal"}}
+	insertPreferences = preferenceValues{
+		"return":     {"representation", "minimal"},
+		"resolution": {query.ResolutionMerge, query.ResolutionIgnore},
+	}
+	callPreferences = preferenceValues{"return": {"representation"}}
 )
 
 // ObjectMediaType asks for a single row, sent as a JSON object rather than an array.
@@ -54,7 +58,9 @@ func negotiate(writer http.ResponseWriter, request *http.Request, kind route) (q
 		writeResponse(writer, http.StatusBadRequest, *refusal)
 		return query.Options{}, false
 	}
-	options := query.Options{Minimal: chosen["return"] == "minimal", Count: query.CountMode(chosen["count"]), Single: single}
+	options := query.Options{
+		Minimal: chosen["return"] == "minimal", Count: query.CountMode(chosen["count"]), Resolution: chosen["resolution"], Single: single,
+	}
 	if options.Minimal && options.Single {
 		writeResponse(writer, http.StatusBadRequest, errorResponse{
 			Error: "invalid_query", Reason: "object_with_minimal_return", Parameter: "Accept",

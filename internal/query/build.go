@@ -85,7 +85,11 @@ const maximumRowShapes = 100
 // row gets its default, even when other rows set it: rows are grouped by the set of columns they
 // set, and each group gets its own INSERT within one statement.
 func BuildInsert(table Table, parameters url.Values, body []byte, options Options) (Statement, error) {
-	if err := rejectUnexpected(parameters, mutationParameters, false); err != nil {
+	if err := rejectUnexpected(parameters, insertParameters, false); err != nil {
+		return Statement{}, err
+	}
+	conflictTarget, err := upsertTarget(table, parameters, options)
+	if err != nil {
 		return Statement{}, err
 	}
 	returning, err := returningClause(table, parameters, options)
@@ -108,15 +112,16 @@ func BuildInsert(table Table, parameters url.Values, body []byte, options Option
 		var insert string
 		if len(shape.columns) == 0 {
 			// An empty object takes every default; DEFAULT VALUES inserts a single row.
-			insert = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES%s", table.identifier(), returning)
+			insert = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES%s%s", table.identifier(), onConflict(conflictTarget, options, nil), returning)
 		} else {
 			encodedRows, err := json.Marshal(shape.rows)
 			if err != nil {
 				return Statement{}, fmt.Errorf("encode rows: %w", err)
 			}
 			columnList := strings.Join(shape.columns, ", ")
-			insert = fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM json_populate_recordset(NULL::%s, %s::json)%s",
-				table.identifier(), columnList, columnList, table.identifier(), statement.bind(string(encodedRows)), returning)
+			insert = fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM json_populate_recordset(NULL::%s, %s::json)%s%s",
+				table.identifier(), columnList, columnList, table.identifier(), statement.bind(string(encodedRows)),
+				onConflict(conflictTarget, options, shape.columns), returning)
 		}
 		inserts = append(inserts, fmt.Sprintf("%s AS (%s)", name, insert))
 		selects = append(selects, "SELECT * FROM "+name)
@@ -255,6 +260,7 @@ func returningClause(table Table, parameters url.Values, options Options) (strin
 var (
 	readParameters     = []string{"select", "order", "limit", "offset"}
 	mutationParameters = []string{"select"}
+	insertParameters   = []string{"select", "on_conflict"}
 )
 
 type builder struct {

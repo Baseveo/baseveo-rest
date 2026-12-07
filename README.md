@@ -30,6 +30,8 @@ Les en-têtes que rest n'appliquerait pas sont refusés plutôt qu'ignorés :
   - écriture : `return=representation` (par défaut) ou `return=minimal` : pas de corps, 201 pour `POST`, 204 pour `PATCH` et `DELETE`. L'instruction n'a pas de `RETURNING` : le rôle n'a besoin ni de `SELECT` ni d'une politique de lecture, ce qui permet d'écrire dans une table qu'il ne peut pas lire. `select` est alors refusé (`select_with_minimal_return`) ;
   - `/rpc` : `return=representation` seulement.
 
+Upsert : `POST` avec `Prefer: resolution=merge-duplicates` met à jour, avec les colonnes envoyées, une ligne dont la clé existe ; `resolution=ignore-duplicates` la laisse telle quelle et l'omet de la réponse. `on_conflict=col1,col2` choisit la contrainte unique (par défaut la clé primaire). `PUT /{table}?id=eq.1` remplace une ligne entière ou la crée : un filtre `eq` sur chaque colonne de la clé primaire et rien d'autre, un corps qui donne toutes les colonnes avec les mêmes valeurs de clé. Raisons : `on_conflict_without_resolution`, `missing_conflict_target`, `missing_primary_key`, `invalid_put_filter`, `incomplete_row`, `primary_key_mismatch`.
+
 Une lecture répond `Content-Range` : les lignes renvoyées, comptées à partir de 0, puis le total s'il a été demandé (`0-19/134`, `0-19/*`, `*/0` quand aucune ligne ne revient). Le statut reste 200.
 
 Les estimations de `count=planned` et `count=estimated` tiennent compte des politiques RLS dans le plan, mais viennent des statistiques de toute la table : un rôle peut en déduire un ordre de grandeur de sa taille. `count=exact` ne compte que les lignes visibles.

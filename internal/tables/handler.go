@@ -42,6 +42,7 @@ func (handler *Handler) Routes() http.Handler {
 	router.HandleFunc("GET /{table}", handler.read)
 	router.HandleFunc("POST /{table}", handler.insert)
 	router.HandleFunc("PATCH /{table}", handler.update)
+	router.HandleFunc("PUT /{table}", handler.replace)
 	router.HandleFunc("DELETE /{table}", handler.remove)
 	router.HandleFunc("POST /rpc/{function}", handler.call)
 	return httperror.WithJSONErrors(router)
@@ -79,7 +80,7 @@ type route struct {
 var (
 	readRoute   = route{successStatus: http.StatusOK, preferences: readPreferences, contentRange: true, objects: true}
 	insertRoute = route{
-		successStatus: http.StatusCreated, minimalStatus: http.StatusCreated, readsBody: true, preferences: writePreferences, objects: true,
+		successStatus: http.StatusCreated, minimalStatus: http.StatusCreated, readsBody: true, preferences: insertPreferences, objects: true,
 	}
 	updateRoute = route{
 		successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, readsBody: true, preferences: writePreferences, objects: true,
@@ -119,6 +120,11 @@ func (handler *Handler) insert(writer http.ResponseWriter, request *http.Request
 
 func (handler *Handler) update(writer http.ResponseWriter, request *http.Request) {
 	handler.serve(writer, request, updateRoute, handler.onTable(query.BuildUpdate))
+}
+
+// replace writes a whole row named by its primary key, creating it if needed.
+func (handler *Handler) replace(writer http.ResponseWriter, request *http.Request) {
+	handler.serve(writer, request, updateRoute, handler.onTable(query.BuildPut))
 }
 
 func (handler *Handler) remove(writer http.ResponseWriter, request *http.Request) {

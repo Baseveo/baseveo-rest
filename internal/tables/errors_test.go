@@ -174,11 +174,11 @@ func TestUnknownRoutesAndMethodsAnswerInJSON(t *testing.T) {
 		},
 		{
 			name:           "method not accepted",
-			method:         http.MethodPut,
+			method:         http.MethodTrace,
 			target:         "/todos",
 			expectedStatus: http.StatusMethodNotAllowed,
-			expectedBody:   `{"error":"method_not_allowed","message":"PUT is not accepted on /todos","expected":["DELETE","GET","HEAD","PATCH","POST"]}`,
-			expectedAllow:  "DELETE, GET, HEAD, PATCH, POST",
+			expectedBody:   `{"error":"method_not_allowed","message":"TRACE is not accepted on /todos","expected":["DELETE","GET","HEAD","PATCH","POST","PUT"]}`,
+			expectedAllow:  "DELETE, GET, HEAD, PATCH, POST, PUT",
 		},
 	}
 

@@ -22,6 +22,7 @@ var todos = query.Table{
 		{Name: "done", Type: "boolean"},
 		{Name: "Due Date", Type: "timestamp with time zone"},
 	},
+	PrimaryKey: []string{"id"},
 }
 
 func parameters(t *testing.T, rawQuery string) url.Values {
