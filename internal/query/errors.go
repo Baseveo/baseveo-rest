@@ -30,7 +30,7 @@ const (
 	ReasonUnknownRelationship    = "unknown_relationship"
 	ReasonAmbiguousRelationship  = "ambiguous_relationship"
 	ReasonTooManyRelationships   = "too_many_relationships"
-	ReasonRelationsOnWrite       = "relations_on_write"
+	ReasonInnerOnWrite           = "inner_on_write"
 
 	ReasonOnConflictWithoutResolution = "on_conflict_without_resolution"
 	ReasonMissingConflictTarget       = "missing_conflict_target"

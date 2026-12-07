@@ -72,11 +72,11 @@ func BuildPut(table Table, parameters url.Values, body []byte, options Options) 
 			Message: fmt.Sprintf("PUT needs a primary key, and table %q has none: use POST or PATCH", table.Name),
 		}
 	}
-	keyValues, err := putKey(table, parameters)
+	selection, err := planWrite(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
-	returning, err := returningClause(table, parameters, options)
+	keyValues, err := putKey(table, selection.current.parameters)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -114,8 +114,10 @@ func BuildPut(table Table, parameters url.Values, body []byte, options Options) 
 	columnList := strings.Join(columns, ", ")
 	upsert := fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM json_populate_record(NULL::%s, %s::json)%s%s",
 		table.identifier(), columnList, columnList, table.identifier(), statement.bind(string(encodedRow)),
-		onConflict(quotedList(table.PrimaryKey), Options{Resolution: ResolutionMerge}, columns), returning)
-	statement.sql = wrapWrite("upserted", upsert, options)
+		onConflict(quotedList(table.PrimaryKey), Options{Resolution: ResolutionMerge}, columns), selection.returning)
+	if statement.sql, err = statement.wrapWrite("upserted", upsert, selection); err != nil {
+		return Statement{}, err
+	}
 	return statement.forTable(options), nil
 }
 

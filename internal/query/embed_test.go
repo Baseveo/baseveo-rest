@@ -188,10 +188,37 @@ func TestARequestMayEmbedAtMostTenRelations(t *testing.T) {
 	assert.Equal(t, query.ReasonTooManyRelationships, queryError.Reason)
 }
 
-func TestWritesDoNotEmbedRelationsYet(t *testing.T) {
-	_, err := query.BuildDelete(blogTables["posts"], parameters(t, "id=eq.1&select=*,comments(*)"), withRelations())
+func TestAnUpdateSendsItsRowsBackWithTheirRelations(t *testing.T) {
+	statement, err := query.BuildUpdate(blogTables["posts"], parameters(t, "id=eq.1&select=title,author:users!author_id(email)"),
+		[]byte(`{"title":"New"}`), withRelations())
+
+	require.NoError(t, err)
+	assert.Equal(t,
+		`WITH updated AS (UPDATE "public"."posts" SET ("title") = (SELECT "title" FROM json_populate_record(NULL::"public"."posts", $1::json)) `+
+			`WHERE "id" = CAST($2::text AS bigint) RETURNING "title", "author_id") `+
+			`SELECT coalesce(json_agg("written"), '[]'::json)::text, count(*) FROM (SELECT "title", `+
+			`(SELECT row_to_json("e1_row") FROM (SELECT "e1"."email" FROM "public"."users" AS "e1" WHERE "e1"."id" = "updated"."author_id") AS "e1_row") AS "author" `+
+			`FROM updated) AS "written"`,
+		statement.SQL)
+}
+
+func TestAnInsertFiltersTheRelationsItSendsBack(t *testing.T) {
+	statement, err := query.BuildInsert(blogTables["comments"], parameters(t, "select=body,posts(title)&posts.title=neq.Draft"),
+		[]byte(`{"post_id":1,"body":"nice"}`), withRelations())
+
+	require.NoError(t, err)
+	assert.Contains(t, statement.SQL, `RETURNING "body", "post_id")`)
+	assert.Contains(t, statement.SQL, `WHERE "e1"."id" = "inserted"."post_id" AND "e1"."title" <> CAST($2::text AS text)`)
+	assert.Contains(t, statement.SQL, `FROM (SELECT * FROM inserted_1) AS inserted) AS "written"`)
+}
+
+func TestAWriteDoesNotFilterItsRowsByARelation(t *testing.T) {
+	_, err := query.BuildDelete(blogTables["posts"], parameters(t, "id=eq.1&select=*,comments!inner(*)"), withRelations())
 
 	var queryError *query.Error
 	require.ErrorAs(t, err, &queryError)
-	assert.Equal(t, query.ReasonRelationsOnWrite, queryError.Reason)
+	assert.Equal(t, query.Error{
+		Reason: query.ReasonInnerOnWrite, Parameter: "select", Position: 3,
+		Message: "!inner filters the rows read, and a write sends back every row it changed: remove !inner",
+	}, *queryError)
 }

@@ -23,6 +23,7 @@ CREATE TABLE integration.post_labels (
     post_id bigint REFERENCES integration.posts (id), label_id bigint REFERENCES integration.labels (id), PRIMARY KEY (post_id, label_id)
 );
 GRANT SELECT ON integration.authors, integration.posts, integration.comments, integration.labels, integration.post_labels TO authenticated;
+GRANT ALL ON integration.authors, integration.posts, integration.comments, integration.labels, integration.post_labels TO service_role;
 ALTER TABLE integration.comments ENABLE ROW LEVEL SECURITY;
 CREATE POLICY visible_comments ON integration.comments FOR SELECT USING (NOT hidden);
 
@@ -68,4 +69,17 @@ func TestRelationsWorkFromEitherSide(t *testing.T) {
 		{"name":"Ada","posts":[{"title":"First","comments":[{"body":"nice"}]}]},
 		{"name":"Bob","posts":[{"title":"Second","comments":[{"body":"ok"}]}]}
 	]`, recorder.Body.String())
+}
+
+func TestWritesSendTheirRowsBackWithTheirRelations(t *testing.T) {
+	client := newClient(t, blogFixture)
+	write := client.as(tables.RoleServiceRole, "")
+
+	inserted := write(http.MethodPost, "/comments?select=body,posts(title)", `{"id":10,"post_id":2,"body":"new"}`)
+	updated := write(http.MethodPatch, "/posts?id=eq.3&select=title,author:authors(name)", `{"title":"Renamed","author_id":1}`)
+
+	assert.Equal(t, http.StatusCreated, inserted.Code, inserted.Body.String())
+	assert.JSONEq(t, `[{"body":"new","posts":{"title":"Second"}}]`, inserted.Body.String())
+	assert.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
+	assert.JSONEq(t, `[{"title":"Renamed","author":{"name":"Ada"}}]`, updated.Body.String())
 }

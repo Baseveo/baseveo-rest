@@ -98,17 +98,19 @@ const maximumRowShapes = 100
 // row gets its default, even when other rows set it: rows are grouped by the set of columns they
 // set, and each group gets its own INSERT within one statement.
 func BuildInsert(table Table, parameters url.Values, body []byte, options Options) (Statement, error) {
-	if err := rejectUnexpected(parameters, insertParameters, false); err != nil {
-		return Statement{}, err
-	}
-	conflictTarget, err := upsertTarget(table, parameters, options)
+	selection, err := planWrite(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
-	returning, err := returningClause(table, parameters, options)
+	own := selection.current.parameters
+	if err := rejectUnexpected(own, insertParameters, false); err != nil {
+		return Statement{}, err
+	}
+	conflictTarget, err := upsertTarget(table, own, options)
 	if err != nil {
 		return Statement{}, err
 	}
+	returning := selection.returning
 	rows, err := decodeRows(body)
 	if err != nil {
 		return Statement{}, err
@@ -143,10 +145,11 @@ func BuildInsert(table Table, parameters url.Values, body []byte, options Option
 	if options.Minimal {
 		statement.sql = fmt.Sprintf("WITH %s %s", strings.Join(inserts, ", "), minimalResult)
 	} else {
-		statement.sql = fmt.Sprintf(
-			"WITH %s SELECT coalesce(json_agg(inserted), '[]'::json)::text, count(*) FROM (%s) AS inserted",
-			strings.Join(inserts, ", "), strings.Join(selects, " UNION ALL "),
-		)
+		result, err := statement.writeResult(selection, "inserted", "("+strings.Join(selects, " UNION ALL ")+") AS inserted")
+		if err != nil {
+			return Statement{}, err
+		}
+		statement.sql = fmt.Sprintf("WITH %s %s", strings.Join(inserts, ", "), result)
 	}
 	return statement.forTable(options), nil
 }
@@ -187,7 +190,7 @@ func groupByShape(table Table, rows []map[string]json.RawMessage) ([]rowShape, e
 // BuildUpdate builds an UPDATE setting the columns of a JSON object on the rows matching the
 // filters. At least one filter is required, so a forgotten filter cannot rewrite a whole table.
 func BuildUpdate(table Table, parameters url.Values, body []byte, options Options) (Statement, error) {
-	returning, err := returningClause(table, parameters, options)
+	selection, err := planWrite(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -212,30 +215,35 @@ func BuildUpdate(table Table, parameters url.Values, body []byte, options Option
 		return Statement{}, fmt.Errorf("encode row: %w", err)
 	}
 	source := statement.bind(string(encodedRow))
-	where, err := statement.requiredWhere(table, parameters)
+	where, err := statement.requiredWhere(table, selection.current.parameters)
 	if err != nil {
 		return Statement{}, err
 	}
 
 	columnList := strings.Join(columns, ", ")
 	update := fmt.Sprintf("UPDATE %s SET (%s) = (SELECT %s FROM json_populate_record(NULL::%s, %s::json))%s%s",
-		table.identifier(), columnList, columnList, table.identifier(), source, where, returning)
-	statement.sql = wrapWrite("updated", update, options)
+		table.identifier(), columnList, columnList, table.identifier(), source, where, selection.returning)
+	if statement.sql, err = statement.wrapWrite("updated", update, selection); err != nil {
+		return Statement{}, err
+	}
 	return statement.forTable(options), nil
 }
 
 // BuildDelete builds a DELETE of the rows matching the filters, which are required.
 func BuildDelete(table Table, parameters url.Values, options Options) (Statement, error) {
-	returning, err := returningClause(table, parameters, options)
+	selection, err := planWrite(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
 	statement := &builder{}
-	where, err := statement.requiredWhere(table, parameters)
+	where, err := statement.requiredWhere(table, selection.current.parameters)
 	if err != nil {
 		return Statement{}, err
 	}
-	statement.sql = wrapWrite("deleted", fmt.Sprintf("DELETE FROM %s%s%s", table.identifier(), where, returning), options)
+	deletion := fmt.Sprintf("DELETE FROM %s%s%s", table.identifier(), where, selection.returning)
+	if statement.sql, err = statement.wrapWrite("deleted", deletion, selection); err != nil {
+		return Statement{}, err
+	}
 	return statement.forTable(options), nil
 }
 
@@ -244,30 +252,110 @@ const minimalResult = "SELECT NULL::text, 0::bigint"
 
 // wrapWrite turns a data-modifying statement into one that returns its rows as JSON, or
 // nothing at all for a minimal one.
-func wrapWrite(name, write string, options Options) string {
-	if options.Minimal {
-		return fmt.Sprintf("WITH %s AS (%s) %s", name, write, minimalResult)
+func (statement *builder) wrapWrite(name, write string, selection writeSelection) (string, error) {
+	if selection.minimal {
+		return fmt.Sprintf("WITH %s AS (%s) %s", name, write, minimalResult), nil
 	}
-	return fmt.Sprintf("WITH %s AS (%s) SELECT coalesce(json_agg(%s), '[]'::json)::text, count(*) FROM %s", name, write, name, name)
+	result, err := statement.writeResult(selection, name, name)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("WITH %s AS (%s) %s", name, write, result), nil
 }
 
-// returningClause is the RETURNING of a write. A minimal write has none: with RETURNING,
-// Postgres would require SELECT on the columns and apply the table's read policies.
-func returningClause(table Table, parameters url.Values, options Options) (string, error) {
+// writeSelection is what a write sends back, once its select list is resolved.
+type writeSelection struct {
+	minimal bool
+	// returning is the RETURNING clause: empty for a minimal write.
+	returning string
+	current   level
+}
+
+// planWrite resolves the select list of a write and splits its parameters between the table
+// and the relations it sends back. A minimal write has no RETURNING: with one, Postgres would
+// require SELECT on the columns and apply the table's read policies.
+func planWrite(table Table, parameters url.Values, options Options) (writeSelection, error) {
 	if options.Minimal {
 		if parameters.Has("select") {
-			return "", &Error{
+			return writeSelection{}, &Error{
 				Reason: ReasonSelectWithMinimal, Parameter: "select",
 				Message: "return=minimal sends no rows back: remove select, or ask for return=representation",
 			}
 		}
-		return "", nil
+		return writeSelection{minimal: true, current: level{table: table, parameters: parameters}}, nil
 	}
-	columns, err := selectList(table, parameters.Get("select"))
+	items, err := selectItems(parameters.Get("select"))
+	if err != nil {
+		return writeSelection{}, err
+	}
+	for _, item := range items {
+		if item.embedded && item.inner {
+			return writeSelection{}, &Error{
+				Reason: ReasonInnerOnWrite, Parameter: "select", Position: item.position,
+				Message: "!inner filters the rows read, and a write sends back every row it changed: remove !inner",
+			}
+		}
+	}
+	current, err := (&planner{related: options.Related}).plan(table, items, parameters, "")
+	if err != nil {
+		return writeSelection{}, err
+	}
+	returned, err := returnedColumns(current)
+	if err != nil {
+		return writeSelection{}, err
+	}
+	return writeSelection{returning: " RETURNING " + returned, current: current}, nil
+}
+
+// returnedColumns lists what RETURNING must give: the columns selected, and those that link
+// the rows to their relations, which the response then leaves out.
+func returnedColumns(current level) (string, error) {
+	if len(current.embeds) == 0 {
+		columns, err := columnsOf(current.table, "", current.items)
+		return strings.Join(columns, ", "), err
+	}
+	var names []string
+	for _, item := range current.items {
+		if item.embedded {
+			continue
+		}
+		if item.name == "*" {
+			return "*", nil
+		}
+		if _, found := current.table.column(item.name); !found {
+			return "", unknownColumn(current.table, fmt.Sprintf("unknown column %q in select", item.name), "select", item.name, item.position)
+		}
+		names = append(names, item.name)
+	}
+	for _, relation := range current.embeds {
+		link := relation.relation
+		if link.junction != nil {
+			names = append(names, link.junctionToParent.ReferencedColumns...)
+		} else {
+			names = append(names, link.parentColumns...)
+		}
+	}
+	var unique []string
+	for _, name := range names {
+		if !slices.Contains(unique, name) {
+			unique = append(unique, name)
+		}
+	}
+	return quotedList(unique), nil
+}
+
+// writeResult reads the rows a write returned, from source named name, as JSON with their
+// relations. Relations see the tables as they were before the statement, as every part of a
+// Postgres statement does.
+func (statement *builder) writeResult(selection writeSelection, name, source string) (string, error) {
+	if len(selection.current.embeds) == 0 {
+		return fmt.Sprintf("SELECT coalesce(json_agg(%s), '[]'::json)::text, count(*) FROM %s", name, source), nil
+	}
+	columns, err := statement.selectExpressions(selection.current, "", quoteIdentifier(name))
 	if err != nil {
 		return "", err
 	}
-	return " RETURNING " + columns, nil
+	return fmt.Sprintf(`SELECT coalesce(json_agg("written"), '[]'::json)::text, count(*) FROM (SELECT %s FROM %s) AS "written"`, columns, source), nil
 }
 
 var (
@@ -464,27 +552,6 @@ func selectItems(value string) ([]selectItem, error) {
 		return []selectItem{{name: "*"}}, nil
 	}
 	return parseSelect(value)
-}
-
-// selectList writes the columns a write returns. Writes do not embed relations yet.
-func selectList(table Table, value string) (string, error) {
-	items, err := selectItems(value)
-	if err != nil {
-		return "", err
-	}
-	for _, item := range items {
-		if item.embedded {
-			return "", &Error{
-				Reason: ReasonRelationsOnWrite, Parameter: "select", Position: item.position,
-				Message: "writes cannot embed relationships yet: read the rows again with GET",
-			}
-		}
-	}
-	columns, err := columnsOf(table, "", items)
-	if err != nil {
-		return "", err
-	}
-	return strings.Join(columns, ", "), nil
 }
 
 // orderBy parses "column[.asc|.desc][.nullsfirst|.nullslast]" items separated by commas.
