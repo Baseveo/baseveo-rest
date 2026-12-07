@@ -13,9 +13,10 @@ Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rô
 
 ## Structure
 
-- `internal/query` : paramètres et corps de requête vers SQL paramétré (`build.go` pour les tables, `call.go` pour `/rpc`), sans accès à la base
+- `internal/query` : paramètres et corps de requête vers SQL paramétré (`build.go` pour les tables, `call.go` pour `/rpc`), sans accès à la base ; erreurs structurées dans `errors.go` (décision 0016)
+- `internal/suggest` : nom connu le plus proche d'un nom mal tapé, pour les suggestions des erreurs
 - `internal/tables` : API HTTP, identité de l'appelant, interface `Database` et erreurs
-- `internal/postgres` : lecture du catalogue (tables, et fonctions appelables dans `functions.go`), exécution en `SET LOCAL ROLE`, traduction des erreurs Postgres, migrations embarquées (`migrations/`)
+- `internal/postgres` : lecture du catalogue (tables, et fonctions appelables dans `functions.go`), exécution en `SET LOCAL ROLE`, traduction des erreurs Postgres et suggestions de noms (`errors.go`), migrations embarquées (`migrations/`)
 - `internal/config` : variables d'environnement
 
 ## Règles de sécurité à ne pas casser
@@ -24,6 +25,7 @@ Service Go de Baseveo : API REST sur un schéma Postgres, exécutée avec le rô
 - Chaque requête tourne dans sa propre transaction avec `SET LOCAL ROLE` et `set_config(..., true)` : rien ne fuit d'une requête à l'autre via le pool.
 - Le rôle vient d'une liste fermée (`anon`, `authenticated`, `service_role`) ; `authenticated` exige un ID utilisateur.
 - `PATCH` et `DELETE` exigent un filtre.
+- Le `detail` d'une erreur Postgres ne part qu'à `service_role` ou pour un `RAISE EXCEPTION` (`P0001`) : il cite des valeurs de lignes que la RLS peut cacher à l'appelant (`writeDatabaseError`).
 
 ## Conventions
 

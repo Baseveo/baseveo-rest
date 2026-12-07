@@ -9,7 +9,8 @@ import (
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
 
-// Errors a Database returns. Statement errors come wrapped in a *DatabaseError.
+// Errors a Database returns. Lookup errors come wrapped in a *NotFoundError, statement errors in
+// a *DatabaseError.
 var (
 	ErrTableNotFound    = errors.New("table not found")
 	ErrFunctionNotFound = errors.New("function not found")
@@ -26,10 +27,38 @@ const (
 	RoleServiceRole   = "service_role"
 )
 
-// DatabaseError carries Postgres's explanation of why it refused a statement.
+// NotFoundError is a table or function that is not in the API schema, with the existing name
+// closest to the one asked for, if one is close enough to be a typo.
+type NotFoundError struct {
+	Kind       error
+	Suggestion string
+}
+
+func (notFound *NotFoundError) Error() string {
+	return notFound.Kind.Error()
+}
+
+func (notFound *NotFoundError) Unwrap() error {
+	return notFound.Kind
+}
+
+// DatabaseError carries Postgres's explanation of why it refused a statement. The handler
+// decides which fields each caller may see: Detail can quote values of rows.
 type DatabaseError struct {
 	Kind    error
 	Message string
+	// Code is the SQLSTATE, and Reason the name Postgres gives that condition, such as
+	// "unique_violation".
+	Code   string
+	Reason string
+	Detail string
+	Hint   string
+	// Table, Column and Constraint name the objects Postgres reports; Columns are those of the
+	// constraint, read from the catalog.
+	Table      string
+	Column     string
+	Constraint string
+	Columns    []string
 }
 
 func (databaseError *DatabaseError) Error() string {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
@@ -30,13 +31,65 @@ func NewHandler(database Database, maxRows int) *Handler {
 	return &Handler{database: database, maxRows: maxRows}
 }
 
-// Register mounts the routes. They have no /rest/v1 prefix: the gateway strips it before forwarding.
-func (handler *Handler) Register(router *http.ServeMux) {
+// Routes returns the API. Its routes have no /rest/v1 prefix: the gateway strips it before
+// forwarding. A request no route serves gets a JSON error, like every other error of the API.
+func (handler *Handler) Routes() http.Handler {
+	router := http.NewServeMux()
 	router.HandleFunc("GET /{table}", handler.read)
 	router.HandleFunc("POST /{table}", handler.insert)
 	router.HandleFunc("PATCH /{table}", handler.update)
 	router.HandleFunc("DELETE /{table}", handler.remove)
 	router.HandleFunc("POST /rpc/{function}", handler.call)
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if _, pattern := router.Handler(request); pattern != "" {
+			router.ServeHTTP(writer, request)
+			return
+		}
+		writeUnmatched(writer, request, router)
+	})
+}
+
+// writeUnmatched lets the router decide between 404 and 405, and which methods to put in
+// Allow, then answers in JSON instead of the router's plain text.
+func writeUnmatched(writer http.ResponseWriter, request *http.Request, router *http.ServeMux) {
+	outcome := &statusRecorder{header: http.Header{}}
+	router.ServeHTTP(outcome, request)
+	switch outcome.status {
+	case http.StatusNotFound:
+		writeResponse(writer, http.StatusNotFound, errorResponse{
+			Error:   "not_found",
+			Reason:  "unknown_route",
+			Message: "no route " + request.Method + " " + request.URL.Path,
+		})
+	case http.StatusMethodNotAllowed:
+		allow := outcome.header.Get("Allow")
+		writer.Header().Set("Allow", allow)
+		writeResponse(writer, http.StatusMethodNotAllowed, errorResponse{
+			Error:    "method_not_allowed",
+			Message:  request.Method + " is not accepted on " + request.URL.Path,
+			Expected: strings.Split(allow, ", "),
+		})
+	default:
+		// Redirects to the clean form of a path: nothing to translate.
+		router.ServeHTTP(writer, request)
+	}
+}
+
+// statusRecorder keeps the status and headers a handler writes, and drops its body.
+type statusRecorder struct {
+	header http.Header
+	status int
+}
+
+func (recorder *statusRecorder) Header() http.Header { return recorder.header }
+
+func (recorder *statusRecorder) WriteHeader(status int) { recorder.status = status }
+
+func (recorder *statusRecorder) Write(body []byte) (int, error) {
+	if recorder.status == 0 {
+		recorder.status = http.StatusOK
+	}
+	return len(body), nil
 }
 
 type statementBuilder func(table query.Table, parameters url.Values, body []byte) (query.Statement, error)
@@ -55,9 +108,23 @@ func (handler *Handler) onTable(build statementBuilder) preparer {
 	}
 }
 
+// errorResponse is the error format of decision 0016: error and message always, every other
+// field only when it has a value.
 type errorResponse struct {
-	Error   string `json:"error"`
-	Message string `json:"message"`
+	Error      string   `json:"error"`
+	Reason     string   `json:"reason,omitempty"`
+	Message    string   `json:"message"`
+	Code       string   `json:"code,omitempty"`
+	Detail     string   `json:"detail,omitempty"`
+	Hint       string   `json:"hint,omitempty"`
+	Table      string   `json:"table,omitempty"`
+	Column     string   `json:"column,omitempty"`
+	Constraint string   `json:"constraint,omitempty"`
+	Columns    []string `json:"columns,omitempty"`
+	Parameter  string   `json:"parameter,omitempty"`
+	Position   int      `json:"position,omitempty"`
+	Expected   []string `json:"expected,omitempty"`
+	Suggestion string   `json:"suggestion,omitempty"`
 }
 
 func (handler *Handler) read(writer http.ResponseWriter, request *http.Request) {
@@ -115,24 +182,14 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 	}
 
 	statement, err := prepare(request, body)
-	switch {
-	case errors.Is(err, ErrTableNotFound):
-		writeError(writer, http.StatusNotFound, "not_found", "no table or view with this name")
-		return
-	case errors.Is(err, ErrFunctionNotFound):
-		writeError(writer, http.StatusNotFound, "not_found", "no callable function with this name")
-		return
-	case errors.Is(err, query.ErrInvalidQuery):
-		writeError(writer, http.StatusBadRequest, "invalid_query", err.Error())
-		return
-	case err != nil:
-		writeInternalError(writer, request, err)
+	if err != nil {
+		writePreparationError(writer, request, err)
 		return
 	}
 
 	result, err := handler.database.Run(request.Context(), caller, statement)
 	if err != nil {
-		writeDatabaseError(writer, request, err)
+		writeDatabaseError(writer, request, caller, err)
 		return
 	}
 
@@ -158,22 +215,79 @@ func callerFrom(request *http.Request) (Caller, bool) {
 	}
 }
 
-func writeDatabaseError(writer http.ResponseWriter, request *http.Request, err error) {
-	message := "the database refused the request"
+// writePreparationError reports why a request could not become a statement: an unknown table or
+// function, or parameters that do not make a valid query.
+func writePreparationError(writer http.ResponseWriter, request *http.Request, err error) {
+	var suggestion string
+	var notFound *NotFoundError
+	if errors.As(err, &notFound) {
+		suggestion = notFound.Suggestion
+	}
+	var queryError *query.Error
+
+	switch {
+	case errors.Is(err, ErrTableNotFound):
+		writeResponse(writer, http.StatusNotFound, errorResponse{
+			Error: "not_found", Reason: "unknown_table", Message: "no table or view with this name", Suggestion: suggestion,
+		})
+	case errors.Is(err, ErrFunctionNotFound):
+		writeResponse(writer, http.StatusNotFound, errorResponse{
+			Error: "not_found", Reason: "unknown_function", Message: "no callable function with this name", Suggestion: suggestion,
+		})
+	case errors.As(err, &queryError):
+		writeResponse(writer, http.StatusBadRequest, errorResponse{
+			Error:      "invalid_query",
+			Reason:     queryError.Reason,
+			Message:    queryError.Error(),
+			Parameter:  queryError.Parameter,
+			Position:   queryError.Position,
+			Expected:   queryError.Expected,
+			Suggestion: queryError.Suggestion,
+		})
+	default:
+		writeInternalError(writer, request, err)
+	}
+}
+
+// raiseExceptionCode is the SQLSTATE of RAISE EXCEPTION without an ERRCODE. Its detail is
+// written by the function's author for the caller, so it reaches every caller.
+const raiseExceptionCode = "P0001"
+
+func writeDatabaseError(writer http.ResponseWriter, request *http.Request, caller Caller, err error) {
+	response := errorResponse{Message: "the database refused the request"}
 	var databaseError *DatabaseError
 	if errors.As(err, &databaseError) {
-		message = databaseError.Message
+		response = errorResponse{
+			Reason:     databaseError.Reason,
+			Message:    databaseError.Message,
+			Code:       databaseError.Code,
+			Hint:       databaseError.Hint,
+			Table:      databaseError.Table,
+			Column:     databaseError.Column,
+			Constraint: databaseError.Constraint,
+			Columns:    databaseError.Columns,
+		}
+		// Postgres details quote row values, such as "Failing row contains (...)", including
+		// values a trigger set or rows that row-level security hides from the caller.
+		if caller.Role == RoleServiceRole || databaseError.Code == raiseExceptionCode {
+			response.Detail = databaseError.Detail
+		}
 	}
 
 	switch {
 	case errors.Is(err, ErrPermissionDenied):
-		writeError(writer, http.StatusForbidden, "permission_denied", message)
+		response.Error = "permission_denied"
+		writeResponse(writer, http.StatusForbidden, response)
 	case errors.Is(err, ErrConflict):
-		writeError(writer, http.StatusConflict, "conflict", message)
+		response.Error = "conflict"
+		writeResponse(writer, http.StatusConflict, response)
 	case errors.Is(err, ErrInvalidInput):
-		writeError(writer, http.StatusBadRequest, "invalid_input", message)
+		response.Error = "invalid_input"
+		writeResponse(writer, http.StatusBadRequest, response)
 	case errors.Is(err, ErrTimeout):
-		writeError(writer, http.StatusServiceUnavailable, "statement_timeout", "the query took too long")
+		response.Error = "statement_timeout"
+		response.Message = "the query took too long"
+		writeResponse(writer, http.StatusServiceUnavailable, response)
 	default:
 		writeInternalError(writer, request, err)
 	}
@@ -185,9 +299,15 @@ func writeInternalError(writer http.ResponseWriter, request *http.Request, err e
 }
 
 func writeError(writer http.ResponseWriter, status int, code, message string) {
+	writeResponse(writer, status, errorResponse{Error: code, Message: message})
+}
+
+func writeResponse(writer http.ResponseWriter, status int, response errorResponse) {
 	writer.Header().Set("Content-Type", "application/json")
+	// Messages may quote the request, such as its path; nosniff keeps browsers from rendering them.
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
 	writer.WriteHeader(status)
-	if err := json.NewEncoder(writer).Encode(errorResponse{Error: code, Message: message}); err != nil {
+	if err := json.NewEncoder(writer).Encode(response); err != nil {
 		slog.Warn("error response not written", "error", err)
 	}
 }

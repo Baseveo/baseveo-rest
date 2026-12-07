@@ -74,7 +74,7 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 		})
 	}
 	if len(versions) == 0 {
-		return nil, tables.ErrFunctionNotFound
+		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, name)
 	}
 	return versions, nil
 }

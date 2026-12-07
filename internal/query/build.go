@@ -3,12 +3,16 @@ package query
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/baseveo/baseveo-rest/internal/suggest"
 )
 
 var comparisonOperators = map[string]string{
@@ -19,6 +23,13 @@ var comparisonOperators = map[string]string{
 	"lt":  "<",
 	"lte": "<=",
 }
+
+// filterOperators lists the operators in the order error messages present them.
+var filterOperators = []string{"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"}
+
+var orderModifiers = []string{"asc", "desc", "nullsfirst", "nullslast"}
+
+var isKeywords = []string{"null", "true", "false", "unknown"}
 
 var isValues = map[string]string{
 	"null":    "NULL",
@@ -131,7 +142,11 @@ func groupByShape(table Table, rows []map[string]json.RawMessage) ([]rowShape, e
 			continue
 		}
 		if len(shapes) == maximumRowShapes {
-			return nil, fmt.Errorf("%w: rows may use at most %d different sets of columns", ErrInvalidQuery, maximumRowShapes)
+			return nil, &Error{
+				Reason:    ReasonTooManyRowShapes,
+				Message:   fmt.Sprintf("rows may use at most %d different sets of columns", maximumRowShapes),
+				Parameter: BodyParameter,
+			}
 		}
 		indexByKey[key] = len(shapes)
 		shapes = append(shapes, rowShape{columns: columns, rows: []map[string]json.RawMessage{row}})
@@ -151,14 +166,14 @@ func BuildUpdate(table Table, parameters url.Values, body []byte) (Statement, er
 		return Statement{}, err
 	}
 	if len(rows) != 1 || bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
-		return Statement{}, fmt.Errorf("%w: the body must be a single JSON object", ErrInvalidQuery)
+		return Statement{}, &Error{Reason: ReasonInvalidBody, Message: "the body must be a single JSON object", Parameter: BodyParameter}
 	}
 	columns, err := bodyColumns(table, rows)
 	if err != nil {
 		return Statement{}, err
 	}
 	if len(columns) == 0 {
-		return Statement{}, fmt.Errorf("%w: the body must set at least one column", ErrInvalidQuery)
+		return Statement{}, &Error{Reason: ReasonEmptyBody, Message: "the body must set at least one column", Parameter: BodyParameter}
 	}
 
 	statement := &builder{}
@@ -224,7 +239,7 @@ func (statement *builder) requiredWhere(table Table, parameters url.Values) (str
 		return "", err
 	}
 	if where == "" {
-		return "", fmt.Errorf("%w: add at least one filter, for example id=eq.1", ErrInvalidQuery)
+		return "", &Error{Reason: ReasonMissingFilter, Message: "add at least one filter, for example id=eq.1"}
 	}
 	return where, nil
 }
@@ -243,7 +258,7 @@ func (statement *builder) where(table Table, parameters url.Values, reserved []s
 		}
 		column, found := table.column(name)
 		if !found {
-			return "", fmt.Errorf("%w: unknown column %q", ErrInvalidQuery, name)
+			return "", unknownColumn(table, fmt.Sprintf("unknown column %q", name), name, name, 0)
 		}
 		for _, expression := range parameters[name] {
 			condition, err := statement.condition(column, expression)
@@ -259,12 +274,22 @@ func (statement *builder) where(table Table, parameters url.Values, reserved []s
 	return " WHERE " + strings.Join(conditions, " AND "), nil
 }
 
-func (statement *builder) condition(column Column, expression string) (string, error) {
-	expression, negated := strings.CutPrefix(expression, "not.")
+// condition turns one filter value, such as "not.in.(1,2)", into SQL. Errors point at the
+// character of the value where reading failed.
+func (statement *builder) condition(column Column, original string) (string, error) {
+	expression, negated := strings.CutPrefix(original, "not.")
+	operatorPosition := positionAfter(original[:len(original)-len(expression)])
 	operator, value, found := strings.Cut(expression, ".")
 	if !found {
-		return "", fmt.Errorf("%w: filter on %q must look like operator.value, for example eq.42", ErrInvalidQuery, column.Name)
+		return "", &Error{
+			Reason:    ReasonMalformedFilter,
+			Message:   fmt.Sprintf("filter on %q must look like operator.value, for example eq.42", column.Name),
+			Parameter: column.Name,
+			Position:  operatorPosition,
+			Expected:  filterOperators,
+		}
 	}
+	valuePosition := operatorPosition + utf8.RuneCountInString(operator) + 1
 
 	name := quoteIdentifier(column.Name)
 	var condition string
@@ -278,17 +303,33 @@ func (statement *builder) condition(column Column, expression string) (string, e
 	case "is":
 		keyword, known := isValues[value]
 		if !known {
-			return "", fmt.Errorf("%w: is accepts null, true, false or unknown", ErrInvalidQuery)
+			return "", &Error{
+				Reason:     ReasonInvalidIsValue,
+				Message:    "is accepts null, true, false or unknown",
+				Parameter:  column.Name,
+				Position:   valuePosition,
+				Expected:   isKeywords,
+				Suggestion: suggest.Closest(value, isKeywords),
+			}
 		}
 		condition = fmt.Sprintf("%s IS %s", name, keyword)
 	case "in":
 		values, err := parseList(value)
 		if err != nil {
+			err.Parameter = column.Name
+			err.Position += valuePosition - 1
 			return "", err
 		}
 		condition = fmt.Sprintf("%s = ANY(CAST(%s::text[] AS %s[]))", name, statement.bind(values), column.Type)
 	default:
-		return "", fmt.Errorf("%w: unknown operator %q", ErrInvalidQuery, operator)
+		return "", &Error{
+			Reason:     ReasonUnknownOperator,
+			Message:    fmt.Sprintf("unknown operator %q", operator),
+			Parameter:  column.Name,
+			Position:   operatorPosition,
+			Expected:   filterOperators,
+			Suggestion: suggest.Closest(operator, filterOperators),
+		}
 	}
 
 	if negated {
@@ -303,10 +344,10 @@ func rejectUnexpected(parameters url.Values, allowed []string, allowFilters bool
 			continue
 		}
 		if slices.Contains(readParameters, name) {
-			return fmt.Errorf("%w: %s is only accepted on GET", ErrInvalidQuery, name)
+			return &Error{Reason: ReasonUnexpectedParameter, Message: name + " is only accepted on GET", Parameter: name, Expected: allowed}
 		}
 		if !allowFilters {
-			return fmt.Errorf("%w: unexpected parameter %q", ErrInvalidQuery, name)
+			return &Error{Reason: ReasonUnexpectedParameter, Message: fmt.Sprintf("unexpected parameter %q", name), Parameter: name, Expected: allowed}
 		}
 	}
 	return nil
@@ -317,12 +358,16 @@ func selectList(table Table, value string) (string, error) {
 		return "*", nil
 	}
 	var columns []string
-	for name := range strings.SplitSeq(value, ",") {
-		column, found := table.column(strings.TrimSpace(name))
+	offset := 0
+	for item := range strings.SplitSeq(value, ",") {
+		name := strings.TrimSpace(item)
+		column, found := table.column(name)
 		if !found {
-			return "", fmt.Errorf("%w: unknown column %q in select", ErrInvalidQuery, strings.TrimSpace(name))
+			position := positionAfter(value[:offset+strings.Index(item, name)])
+			return "", unknownColumn(table, fmt.Sprintf("unknown column %q in select", name), "select", name, position)
 		}
 		columns = append(columns, quoteIdentifier(column.Name))
+		offset += len(item) + 1
 	}
 	return strings.Join(columns, ", "), nil
 }
@@ -333,14 +378,21 @@ func orderBy(table Table, value string) (string, error) {
 		return "", nil
 	}
 	var items []string
+	offset := 0
 	for item := range strings.SplitSeq(value, ",") {
-		parts := strings.Split(strings.TrimSpace(item), ".")
+		trimmed := strings.TrimSpace(item)
+		// partOffset is the byte offset, within value, of the part being read.
+		partOffset := offset + strings.Index(item, trimmed)
+		parts := strings.Split(trimmed, ".")
 		column, found := table.column(parts[0])
 		if !found {
-			return "", fmt.Errorf("%w: unknown column %q in order", ErrInvalidQuery, parts[0])
+			return "", unknownColumn(table, fmt.Sprintf("unknown column %q in order", parts[0]), "order", parts[0], positionAfter(value[:partOffset]))
 		}
 		clause := quoteIdentifier(column.Name)
+		previous := parts[0]
 		for _, modifier := range parts[1:] {
+			partOffset += len(previous) + 1
+			previous = modifier
 			switch modifier {
 			case "asc", "desc":
 				clause += " " + strings.ToUpper(modifier)
@@ -349,10 +401,18 @@ func orderBy(table Table, value string) (string, error) {
 			case "nullslast":
 				clause += " NULLS LAST"
 			default:
-				return "", fmt.Errorf("%w: unknown order modifier %q", ErrInvalidQuery, modifier)
+				return "", &Error{
+					Reason:     ReasonUnknownOrderModifier,
+					Message:    fmt.Sprintf("unknown order modifier %q", modifier),
+					Parameter:  "order",
+					Position:   positionAfter(value[:partOffset]),
+					Expected:   orderModifiers,
+					Suggestion: suggest.Closest(modifier, orderModifiers),
+				}
 			}
 		}
 		items = append(items, clause)
+		offset += len(item) + 1
 	}
 	return " ORDER BY " + strings.Join(items, ", "), nil
 }
@@ -364,16 +424,17 @@ func nonNegativeInteger(parameters url.Values, name string, fallback int) (int, 
 	}
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed < 0 {
-		return 0, fmt.Errorf("%w: %s must be a non-negative integer", ErrInvalidQuery, name)
+		return 0, &Error{Reason: ReasonInvalidInteger, Message: name + " must be a non-negative integer", Parameter: name}
 	}
 	return parsed, nil
 }
 
-// parseList reads "(a,b,c)". Double quotes keep commas inside a value: ("a,b",c).
-func parseList(value string) ([]string, error) {
+// parseList reads "(a,b,c)". Double quotes keep commas inside a value: ("a,b",c). Error
+// positions count from the start of value; the caller sets the parameter.
+func parseList(value string) ([]string, *Error) {
 	inner, found := strings.CutPrefix(value, "(")
 	if !found || !strings.HasSuffix(inner, ")") {
-		return nil, fmt.Errorf("%w: in expects a list such as in.(1,2,3)", ErrInvalidQuery)
+		return nil, &Error{Reason: ReasonMalformedList, Message: "in expects a list such as in.(1,2,3)", Position: 1}
 	}
 	inner = strings.TrimSuffix(inner, ")")
 	if inner == "" {
@@ -381,14 +442,21 @@ func parseList(value string) ([]string, error) {
 	}
 
 	var (
-		values  []string
-		current strings.Builder
-		quoted  bool
+		values        []string
+		current       strings.Builder
+		quoted        bool
+		quotePosition int
 	)
+	// Characters of value read so far: the opening parenthesis.
+	read := 1
 	for _, character := range inner {
+		read++
 		switch {
 		case character == '"':
 			quoted = !quoted
+			if quoted {
+				quotePosition = read
+			}
 		case character == ',' && !quoted:
 			values = append(values, current.String())
 			current.Reset()
@@ -397,33 +465,45 @@ func parseList(value string) ([]string, error) {
 		}
 	}
 	if quoted {
-		return nil, fmt.Errorf("%w: unclosed quote in list", ErrInvalidQuery)
+		return nil, &Error{Reason: ReasonMalformedList, Message: "unclosed quote in list", Position: quotePosition}
 	}
 	return append(values, current.String()), nil
 }
 
 // decodeRows accepts a JSON object or a non-empty array of objects.
 func decodeRows(body []byte) ([]map[string]json.RawMessage, error) {
+	const message = "the body must be a JSON object or an array of objects"
 	trimmed := bytes.TrimSpace(body)
 	var rows []map[string]json.RawMessage
 	switch {
 	case bytes.HasPrefix(trimmed, []byte("[")):
-		if err := json.Unmarshal(trimmed, &rows); err != nil {
-			return nil, fmt.Errorf("%w: the body must be a JSON object or an array of objects", ErrInvalidQuery)
+		if err := json.Unmarshal(body, &rows); err != nil {
+			return nil, invalidJSON(message, body, err)
 		}
 	case bytes.HasPrefix(trimmed, []byte("{")):
 		var row map[string]json.RawMessage
-		if err := json.Unmarshal(trimmed, &row); err != nil {
-			return nil, fmt.Errorf("%w: the body must be a JSON object or an array of objects", ErrInvalidQuery)
+		if err := json.Unmarshal(body, &row); err != nil {
+			return nil, invalidJSON(message, body, err)
 		}
 		rows = append(rows, row)
 	default:
-		return nil, fmt.Errorf("%w: the body must be a JSON object or an array of objects", ErrInvalidQuery)
+		return nil, &Error{Reason: ReasonInvalidBody, Message: message, Parameter: BodyParameter}
 	}
 	if len(rows) == 0 {
-		return nil, fmt.Errorf("%w: the body must contain at least one row", ErrInvalidQuery)
+		return nil, &Error{Reason: ReasonEmptyBody, Message: "the body must contain at least one row", Parameter: BodyParameter}
 	}
 	return rows, nil
+}
+
+// invalidJSON points at the character where the JSON syntax broke. Other decoding errors, such
+// as an array of numbers, concern a whole value and get no position.
+func invalidJSON(message string, body []byte, err error) *Error {
+	invalid := &Error{Reason: ReasonInvalidBody, Message: message, Parameter: BodyParameter}
+	var syntaxError *json.SyntaxError
+	if errors.As(err, &syntaxError) && syntaxError.Offset > 0 && int(syntaxError.Offset) <= len(body) {
+		invalid.Position = utf8.RuneCount(body[:syntaxError.Offset])
+	}
+	return invalid
 }
 
 // bodyColumns returns the quoted, sorted union of the keys of every row, all of which must be columns.
@@ -431,11 +511,12 @@ func bodyColumns(table Table, rows []map[string]json.RawMessage) ([]string, erro
 	names := map[string]bool{}
 	for _, row := range rows {
 		if row == nil {
-			return nil, fmt.Errorf("%w: every row must be a JSON object", ErrInvalidQuery)
+			return nil, &Error{Reason: ReasonInvalidBody, Message: "every row must be a JSON object", Parameter: BodyParameter}
 		}
-		for name := range row {
+		// Sorted, so a body with several unknown columns always reports the same one.
+		for _, name := range slices.Sorted(maps.Keys(row)) {
 			if _, found := table.column(name); !found {
-				return nil, fmt.Errorf("%w: unknown column %q in body", ErrInvalidQuery, name)
+				return nil, unknownColumn(table, fmt.Sprintf("unknown column %q in body", name), BodyParameter, name, 0)
 			}
 			names[name] = true
 		}

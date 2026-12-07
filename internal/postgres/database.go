@@ -4,13 +4,10 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/baseveo/baseveo-go/callerrole"
@@ -58,7 +55,7 @@ func (database *Database) Table(ctx context.Context, name string) (query.Table, 
 		return query.Table{}, fmt.Errorf("read table columns: %w", err)
 	}
 	if len(columns) == 0 {
-		return query.Table{}, tables.ErrTableNotFound
+		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, name)
 	}
 	return query.Table{Schema: database.schema, Name: name, Columns: columns}, nil
 }
@@ -71,36 +68,7 @@ func (database *Database) Run(ctx context.Context, caller tables.Caller, stateme
 		return transaction.QueryRow(ctx, statement.SQL, statement.Arguments...).Scan(&result)
 	})
 	if err != nil {
-		return nil, translate(err)
+		return nil, database.translate(ctx, err)
 	}
 	return []byte(result), nil
-}
-
-// translate turns Postgres errors the caller can fix into tables errors that keep Postgres's
-// message, and leaves every other error as an internal one.
-func translate(err error) error {
-	var postgresError *pgconn.PgError
-	if !errors.As(err, &postgresError) {
-		return err
-	}
-
-	var kind error
-	switch code := postgresError.Code; {
-	case code == "42501":
-		kind = tables.ErrPermissionDenied
-	case code == "23505" || code == "23503":
-		kind = tables.ErrConflict
-	case code == "57014":
-		kind = tables.ErrTimeout
-	case strings.HasPrefix(code, "22"), // data exception, such as a value that does not fit the column type
-		code == "23502", // not null violation
-		code == "23514", // check violation
-		code == "42883", // operator does not exist, such as like on a type without text cast
-		code == "428C9", // value given for a GENERATED ALWAYS column
-		code == "P0001": // RAISE EXCEPTION in a function: its message is meant for the caller
-		kind = tables.ErrInvalidInput
-	default:
-		return err
-	}
-	return &tables.DatabaseError{Kind: kind, Message: postgresError.Message}
 }

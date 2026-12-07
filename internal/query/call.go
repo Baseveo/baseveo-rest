@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/baseveo/baseveo-rest/internal/suggest"
 )
 
 // Argument is an input argument of a function, as described by the Postgres catalog.
@@ -116,13 +118,20 @@ func decodeArguments(body []byte) (map[string]json.RawMessage, error) {
 	if len(trimmed) == 0 {
 		return arguments, nil
 	}
-	if !bytes.HasPrefix(trimmed, []byte("{")) || json.Unmarshal(trimmed, &arguments) != nil {
-		return nil, fmt.Errorf("%w: the body must be a JSON object of named arguments", ErrInvalidQuery)
+	const message = "the body must be a JSON object of named arguments"
+	if !bytes.HasPrefix(trimmed, []byte("{")) {
+		return nil, &Error{Reason: ReasonInvalidBody, Message: message, Parameter: BodyParameter}
+	}
+	if err := json.Unmarshal(body, &arguments); err != nil {
+		return nil, invalidJSON(message, body, err)
 	}
 	return arguments, nil
 }
 
 func chooseVersion(versions []Function, given []string) (Function, error) {
+	if err := rejectUnknownArguments(versions, given); err != nil {
+		return Function{}, err
+	}
 	var matching []Function
 	for _, version := range versions {
 		if version.accepts(given) {
@@ -133,10 +142,66 @@ func chooseVersion(versions []Function, given []string) (Function, error) {
 	case 1:
 		return matching[0], nil
 	case 0:
-		return Function{}, fmt.Errorf("%w: no version of the function takes exactly the arguments %s", ErrInvalidQuery, describe(given))
+		return Function{}, &Error{
+			Reason:    ReasonNoMatchingVersion,
+			Message:   "no version of the function takes exactly the arguments " + describe(given),
+			Parameter: BodyParameter,
+			Expected:  signatures(versions),
+		}
 	default:
-		return Function{}, fmt.Errorf("%w: several versions of the function take the arguments %s", ErrInvalidQuery, describe(given))
+		return Function{}, &Error{
+			Reason:    ReasonAmbiguousVersion,
+			Message:   "several versions of the function take the arguments " + describe(given),
+			Parameter: BodyParameter,
+		}
 	}
+}
+
+// rejectUnknownArguments names the first argument, in alphabetical order, that no version of the
+// function takes: usually a typo, worth reporting before the broader "no version fits".
+func rejectUnknownArguments(versions []Function, given []string) error {
+	var known []string
+	for _, version := range versions {
+		for _, argument := range version.Arguments {
+			if !slices.Contains(known, argument.Name) {
+				known = append(known, argument.Name)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(slices.Values(given)) {
+		if !slices.Contains(known, name) {
+			return &Error{
+				Reason:     ReasonUnknownArgument,
+				Message:    fmt.Sprintf("unknown argument %q", name),
+				Parameter:  BodyParameter,
+				Suggestion: suggest.Closest(name, known),
+			}
+		}
+	}
+	return nil
+}
+
+// signatures describes the arguments each version takes, in declaration order, so a caller can
+// pick the call that fits: "title, done (optional)".
+func signatures(versions []Function) []string {
+	var described []string
+	for _, version := range versions {
+		var arguments []string
+		for _, argument := range version.Arguments {
+			if argument.HasDefault {
+				arguments = append(arguments, argument.Name+" (optional)")
+			} else {
+				arguments = append(arguments, argument.Name)
+			}
+		}
+		if len(arguments) == 0 {
+			described = append(described, "(none)")
+		} else {
+			described = append(described, strings.Join(arguments, ", "))
+		}
+	}
+	slices.Sort(described)
+	return slices.Compact(described)
 }
 
 func describe(names []string) string {

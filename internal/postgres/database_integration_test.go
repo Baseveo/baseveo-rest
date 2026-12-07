@@ -52,7 +52,7 @@ GRANT ALL ON integration.tags TO service_role;
 
 type client struct {
 	t      *testing.T
-	router *http.ServeMux
+	router http.Handler
 }
 
 // newClient recreates the integration schema, then runs extraFixtures in order.
@@ -72,8 +72,7 @@ func newClient(t *testing.T, extraFixtures ...string) client {
 		require.NoError(t, err)
 	}
 
-	router := http.NewServeMux()
-	tables.NewHandler(postgres.NewDatabase(pool, "integration", 2*time.Second), 100).Register(router)
+	router := tables.NewHandler(postgres.NewDatabase(pool, "integration", 2*time.Second), 100).Routes()
 	return client{t: t, router: router}
 }
 

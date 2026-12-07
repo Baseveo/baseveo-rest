@@ -90,7 +90,7 @@ func TestBuildCallRefusesCallsThatFitNoSingleVersion(t *testing.T) {
 		body      string
 		wantError string
 	}{
-		{name: "unknown argument", versions: []query.Function{addTodo}, body: `{"title":"x","owner":"me"}`, wantError: "owner, title"},
+		{name: "unknown argument", versions: []query.Function{addTodo}, body: `{"title":"x","owner":"me"}`, wantError: `unknown argument "owner"`},
 		{name: "missing required argument", versions: []query.Function{addTodo}, body: `{"tags":[]}`, wantError: "no version"},
 		{name: "ambiguous overloads", versions: []query.Function{optionalA, optionalB}, body: `{}`, wantError: "several versions"},
 		{name: "array body", versions: []query.Function{addTodo}, body: `[{"title":"x"}]`, wantError: "JSON object of named arguments"},

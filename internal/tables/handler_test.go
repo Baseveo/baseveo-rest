@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/baseveo/baseveo-rest/internal/query"
+	"github.com/baseveo/baseveo-rest/internal/suggest"
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
 
@@ -31,7 +32,7 @@ type fakeDatabase struct {
 
 func (database *fakeDatabase) Table(_ context.Context, name string) (query.Table, error) {
 	if name != "todos" {
-		return query.Table{}, tables.ErrTableNotFound
+		return query.Table{}, &tables.NotFoundError{Kind: tables.ErrTableNotFound, Suggestion: suggest.Closest(name, []string{"todos"})}
 	}
 	return todos, nil
 }
@@ -40,7 +41,7 @@ var addTodo = query.Function{Schema: "public", Name: "add_todo", Arguments: []qu
 
 func (database *fakeDatabase) Functions(_ context.Context, name string) ([]query.Function, error) {
 	if name != "add_todo" {
-		return nil, tables.ErrFunctionNotFound
+		return nil, &tables.NotFoundError{Kind: tables.ErrFunctionNotFound, Suggestion: suggest.Closest(name, []string{"add_todo"})}
 	}
 	return []query.Function{addTodo}, nil
 }
@@ -56,8 +57,7 @@ func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, state
 
 func serve(t *testing.T, database *fakeDatabase, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	router := http.NewServeMux()
-	tables.NewHandler(database, 100).Register(router)
+	router := tables.NewHandler(database, 100).Routes()
 	request := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
 	for name, value := range headers {
 		request.Header.Set(name, value)

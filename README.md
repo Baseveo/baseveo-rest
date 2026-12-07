@@ -49,7 +49,34 @@ La réponse dépend du type de retour :
 
 ### Erreurs
 
-`{"error", "message"}` avec : `missing_identity` (401), `not_found` (404, table ou fonction inconnue), `invalid_query` (400, paramètres ou corps invalides), `invalid_input` (400, refusé par Postgres : type, NOT NULL, CHECK), `permission_denied` (403, droits ou RLS), `conflict` (409, clé unique ou étrangère), `body_too_large` (413, au-delà de 1 Mio), `statement_timeout` (503).
+Format de la décision 0016 : `{"error", "message"}`, plus des champs facultatifs qui n'apparaissent que s'ils ont une valeur.
+
+`error` vaut : `missing_identity` (401), `not_found` (404, table, fonction ou route inconnue), `method_not_allowed` (405, avec l'en-tête `Allow`), `invalid_query` (400, paramètres ou corps invalides), `invalid_input` (400, refusé par Postgres : type, NOT NULL, CHECK, `RAISE EXCEPTION`), `permission_denied` (403, droits ou RLS), `conflict` (409, clé unique ou étrangère), `body_too_large` (413, au-delà de 1 Mio), `statement_timeout` (503), `internal_error` (500).
+
+`reason` précise le cas :
+
+- `not_found` : `unknown_table`, `unknown_function`, `unknown_route` ;
+- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version` ;
+- erreurs de Postgres : le nom de la condition Postgres, par exemple `unique_violation`, `foreign_key_violation`, `not_null_violation`, `check_violation`, `invalid_text_representation`, `insufficient_privilege` ou `raise_exception`.
+
+Erreurs de requête :
+
+- `parameter` : paramètre d'URL en cause, ou `body` ;
+- `position` : caractère de sa valeur (ou du corps JSON) où la lecture a échoué, à partir de 1 ;
+- `expected` : ce qui était accepté à cet endroit (opérateurs, modificateurs de tri, versions d'une fonction) ;
+- `suggestion` : nom existant le plus proche d'une colonne, d'un argument, d'un opérateur, d'une table ou d'une fonction inconnus.
+
+```json
+{"error": "invalid_query", "reason": "unknown_operator", "message": "invalid query: unknown operator \"eqq\"",
+ "parameter": "id", "position": 5, "expected": ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"], "suggestion": "eq"}
+```
+
+Erreurs de Postgres : `code` (SQLSTATE), `hint`, `table`, `column`, `constraint` et `columns` (colonnes de la contrainte ou de l'index unique, lues dans le catalogue). `detail` cite souvent des valeurs de lignes (`Key (email)=(…) already exists`), y compris de lignes que la RLS cache : il n'est renvoyé qu'à `service_role`, et pour toute erreur levée par `RAISE EXCEPTION` sans `ERRCODE` (SQLSTATE `P0001`), dont l'auteur de la fonction écrit le `DETAIL` et le `HINT` pour l'appelant :
+
+```json
+{"error": "conflict", "reason": "unique_violation", "message": "duplicate key value violates unique constraint \"profiles_email_unique\"",
+ "code": "23505", "table": "profiles", "constraint": "profiles_email_unique", "columns": ["email"]}
+```
 
 ## Rendre une table accessible
 
