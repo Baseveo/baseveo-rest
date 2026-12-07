@@ -116,6 +116,9 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		writeError(writer, http.StatusUnauthorized, "missing_identity", "requests must come through the gateway")
 		return
 	}
+	if !checkNegotiation(writer, request) {
+		return
+	}
 
 	var body []byte
 	if readsBody {

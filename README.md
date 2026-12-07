@@ -18,6 +18,8 @@ Le gateway publie le service sous `/rest/v1` et retire ce préfixe. Il fournit a
 
 Chaque méthode sur une table répond un tableau JSON des lignes concernées. `PATCH` et `DELETE` exigent au moins un filtre.
 
+Les en-têtes que rest n'appliquerait pas sont refusés plutôt qu'ignorés. `Accept` doit admettre `application/json` (`*/*` et `application/*` suffisent ; sans `Accept`, tout va) : sinon 406 `not_acceptable`. `Prefer` n'accepte que `return=representation`, ce que rest fait toujours : toute autre préférence (`return=minimal`, `count=exact`, `resolution=…`) donne 400 `unsupported_preference`.
+
 ### Paramètres
 
 - `select=id,title` : colonnes renvoyées (toutes par défaut), aussi sur `POST`, `PATCH` et `DELETE`.
@@ -51,12 +53,12 @@ La réponse dépend du type de retour :
 
 Format de la décision 0016 : `{"error", "message"}`, plus des champs facultatifs qui n'apparaissent que s'ils ont une valeur.
 
-`error` vaut : `missing_identity` (401), `not_found` (404, table, fonction ou route inconnue), `method_not_allowed` (405, avec l'en-tête `Allow`), `invalid_query` (400, paramètres ou corps invalides), `invalid_input` (400, refusé par Postgres : type, NOT NULL, CHECK, `RAISE EXCEPTION`), `permission_denied` (403, droits ou RLS), `conflict` (409, clé unique ou étrangère), `body_too_large` (413, au-delà de 1 Mio), `statement_timeout` (503), `internal_error` (500).
+`error` vaut : `missing_identity` (401), `not_found` (404, table, fonction ou route inconnue), `method_not_allowed` (405, avec l'en-tête `Allow`), `not_acceptable` (406, `Accept` sans JSON, raison `unsupported_media_type`), `invalid_query` (400, paramètres, en-têtes ou corps invalides), `invalid_input` (400, refusé par Postgres : type, NOT NULL, CHECK, `RAISE EXCEPTION`), `permission_denied` (403, droits ou RLS), `conflict` (409, clé unique ou étrangère), `body_too_large` (413, au-delà de 1 Mio), `statement_timeout` (503), `internal_error` (500).
 
 `reason` précise le cas :
 
 - `not_found` : `unknown_table`, `unknown_function`, `unknown_route` ;
-- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version` ;
+- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference` ;
 - erreurs de Postgres : le nom de la condition Postgres, par exemple `unique_violation`, `foreign_key_violation`, `not_null_violation`, `check_violation`, `invalid_text_representation`, `insufficient_privilege` ou `raise_exception`.
 
 Erreurs de requête :
