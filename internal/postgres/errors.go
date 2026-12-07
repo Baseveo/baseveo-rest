@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +17,24 @@ import (
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
 
+// raiseExceptionCode is the SQLSTATE of RAISE EXCEPTION without an ERRCODE.
+const raiseExceptionCode = "P0001"
+
+// chosenStatus reads the HTTP status a function chose by raising ERRCODE 'PTxyz', the
+// convention PostgREST uses too. Only error statuses count: a function cannot make a failed
+// statement look like a success.
+func chosenStatus(code string) (int, bool) {
+	digits, found := strings.CutPrefix(code, "PT")
+	if !found || len(digits) != 3 {
+		return 0, false
+	}
+	status, err := strconv.Atoi(digits)
+	if err != nil || status < 400 || status > 599 || http.StatusText(status) == "" {
+		return 0, false
+	}
+	return status, true
+}
+
 // translate turns Postgres errors the caller can fix into tables errors that keep everything
 // Postgres says about them, and leaves every other error as an internal one.
 func (database *Database) translate(ctx context.Context, err error) error {
@@ -24,7 +44,10 @@ func (database *Database) translate(ctx context.Context, err error) error {
 	}
 
 	var kind error
+	status, chosen := chosenStatus(postgresError.Code)
 	switch code := postgresError.Code; {
+	case chosen:
+		kind = tables.ErrRaised
 	case code == "42501":
 		kind = tables.ErrPermissionDenied
 	case code == "23505" || code == "23503":
@@ -52,6 +75,11 @@ func (database *Database) translate(ctx context.Context, err error) error {
 		Table:      postgresError.TableName,
 		Column:     postgresError.ColumnName,
 		Constraint: postgresError.ConstraintName,
+		Status:     status,
+	}
+	if chosen {
+		// pgcondition has no name for PT codes: they are rest's, not Postgres's.
+		translated.Reason = pgcondition.Name(raiseExceptionCode)
 	}
 	if postgresError.ConstraintName != "" && postgresError.TableName != "" {
 		columns, lookupError := database.constraintColumns(ctx, postgresError.SchemaName, postgresError.TableName, postgresError.ConstraintName)

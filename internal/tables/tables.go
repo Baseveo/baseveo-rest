@@ -18,6 +18,8 @@ var (
 	ErrConflict         = errors.New("conflict")
 	ErrInvalidInput     = errors.New("invalid input")
 	ErrTimeout          = errors.New("statement timeout")
+	// ErrRaised is an error a function raised with ERRCODE 'PTxyz' to answer HTTP status xyz.
+	ErrRaised = errors.New("raised by a function")
 )
 
 // Roles the gateway may assign. Each is a Postgres role the statement runs as.
@@ -59,6 +61,8 @@ type DatabaseError struct {
 	Column     string
 	Constraint string
 	Columns    []string
+	// Status is the HTTP status a function chose, for an ErrRaised error; 0 otherwise.
+	Status int
 }
 
 func (databaseError *DatabaseError) Error() string {

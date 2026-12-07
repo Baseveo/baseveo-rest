@@ -25,13 +25,17 @@ CREATE FUNCTION integration.nothing() RETURNS void LANGUAGE sql AS $$ SELECT $$;
 CREATE FUNCTION integration.split(whole int, OUT half int, OUT rest int) LANGUAGE sql AS $$ SELECT whole / 2, whole % 2 $$;
 CREATE FUNCTION integration.echo(document jsonb) RETURNS jsonb LANGUAGE sql AS $$ SELECT document $$;
 CREATE FUNCTION integration.refuse() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'not today'; END $$;
+CREATE FUNCTION integration.charge() RETURNS int LANGUAGE plpgsql AS $$ BEGIN
+	RAISE EXCEPTION 'no credit left' USING ERRCODE = 'PT402', DETAIL = 'The balance is 0.', HINT = 'Top up the account.';
+END $$;
+CREATE FUNCTION integration.succeed_loudly() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'odd' USING ERRCODE = 'PT200'; END $$;
 CREATE FUNCTION integration.unnamed(int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$;
 CREATE FUNCTION integration.secret() RETURNS text LANGUAGE sql AS $$ SELECT 'hidden' $$;
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA integration FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION integration.add_todo, integration.my_todos TO authenticated;
 GRANT EXECUTE ON FUNCTION integration.double(int), integration.double(int, int), integration.nothing,
-    integration.split, integration.echo, integration.refuse, integration.unnamed TO anon;
+    integration.split, integration.echo, integration.refuse, integration.unnamed, integration.charge, integration.succeed_loudly TO anon;
 `
 
 func newFunctionClient(t *testing.T) client {
@@ -51,6 +55,31 @@ func TestFunctionsRunAsTheCallerUnderRowLevelSecurity(t *testing.T) {
 	assert.Contains(t, added.Body.String(), `"title":"milk (2)"`)
 	mine := asAlice(http.MethodPost, "/rpc/my_todos", "")
 	assert.Equal(t, []string{"milk (2)"}, titles(t, mine))
+}
+
+func TestAFunctionSetsTheHTTPStatusOfItsError(t *testing.T) {
+	asAnon := newFunctionClient(t).as("anon", "")
+
+	recorder := asAnon(http.MethodPost, "/rpc/charge", ``)
+
+	assert.Equal(t, http.StatusPaymentRequired, recorder.Code)
+	assert.JSONEq(t, `{
+		"error": "payment_required",
+		"reason": "raise_exception",
+		"message": "no credit left",
+		"code": "PT402",
+		"detail": "The balance is 0.",
+		"hint": "Top up the account."
+	}`, recorder.Body.String())
+}
+
+func TestAStatusOutsideTheErrorRangeIsAnInternalError(t *testing.T) {
+	asAnon := newFunctionClient(t).as("anon", "")
+
+	recorder := asAnon(http.MethodPost, "/rpc/succeed_loudly", ``)
+
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), "odd")
 }
 
 func TestFunctionResultsKeepTheirShape(t *testing.T) {

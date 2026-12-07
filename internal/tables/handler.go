@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
+	"unicode"
 
 	"github.com/baseveo/baseveo-go/httperror"
 	"github.com/baseveo/baseveo-rest/internal/query"
@@ -203,8 +205,9 @@ func writePreparationError(writer http.ResponseWriter, request *http.Request, er
 	}
 }
 
-// raiseExceptionCode is the SQLSTATE of RAISE EXCEPTION without an ERRCODE. Its detail is
-// written by the function's author for the caller, so it reaches every caller.
+// raiseExceptionCode is the SQLSTATE of RAISE EXCEPTION without an ERRCODE. Its detail, like
+// that of an ErrRaised error, is written by the function's author for the caller, so it reaches
+// every caller.
 const raiseExceptionCode = "P0001"
 
 func writeDatabaseError(writer http.ResponseWriter, request *http.Request, caller Caller, err error) {
@@ -223,12 +226,15 @@ func writeDatabaseError(writer http.ResponseWriter, request *http.Request, calle
 		}
 		// Postgres details quote row values, such as "Failing row contains (...)", including
 		// values a trigger set or rows that row-level security hides from the caller.
-		if caller.Role == RoleServiceRole || databaseError.Code == raiseExceptionCode {
+		if caller.Role == RoleServiceRole || databaseError.Code == raiseExceptionCode || errors.Is(err, ErrRaised) {
 			response.Detail = databaseError.Detail
 		}
 	}
 
 	switch {
+	case errors.Is(err, ErrRaised) && databaseError != nil:
+		response.Error = statusErrorName(databaseError.Status)
+		writeResponse(writer, databaseError.Status, response)
 	case errors.Is(err, ErrPermissionDenied):
 		response.Error = "permission_denied"
 		writeResponse(writer, http.StatusForbidden, response)
@@ -245,6 +251,14 @@ func writeDatabaseError(writer http.ResponseWriter, request *http.Request, calle
 	default:
 		writeInternalError(writer, request, err)
 	}
+}
+
+// statusErrorName names an error after its HTTP status, such as payment_required for 402.
+func statusErrorName(status int) string {
+	words := strings.FieldsFunc(strings.ToLower(http.StatusText(status)), func(character rune) bool {
+		return !unicode.IsLetter(character) && !unicode.IsDigit(character) && character != '\''
+	})
+	return strings.ReplaceAll(strings.Join(words, "_"), "'", "")
 }
 
 func writeInternalError(writer http.ResponseWriter, request *http.Request, err error) {

@@ -123,6 +123,39 @@ func TestErrorsRaisedByAFunctionReachEveryCallerInFull(t *testing.T) {
 	}`, recorder.Body.String())
 }
 
+func TestAFunctionChoosesTheStatusOfItsError(t *testing.T) {
+	tests := []struct {
+		name          string
+		status        int
+		expectedError string
+	}{
+		{name: "payment required", status: http.StatusPaymentRequired, expectedError: "payment_required"},
+		{name: "not found", status: http.StatusNotFound, expectedError: "not_found"},
+		{name: "unprocessable", status: http.StatusUnprocessableEntity, expectedError: "unprocessable_entity"},
+		{name: "unavailable", status: http.StatusServiceUnavailable, expectedError: "service_unavailable"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{runError: &tables.DatabaseError{
+				Kind: tables.ErrRaised, Status: test.status, Message: "no credit left", Code: "PT402", Reason: "raise_exception",
+				Detail: "The balance is 0.", Hint: "Top up the account.",
+			}}
+
+			recorder := serve(t, database, http.MethodPost, "/rpc/add_todo", `{"title":"x"}`, signedInAlice)
+
+			assert.Equal(t, test.status, recorder.Code)
+			assert.JSONEq(t, `{
+				"error": "`+test.expectedError+`",
+				"reason": "raise_exception",
+				"message": "no credit left",
+				"code": "PT402",
+				"detail": "The balance is 0.",
+				"hint": "Top up the account."
+			}`, recorder.Body.String())
+		})
+	}
+}
+
 func TestUnknownRoutesAndMethodsAnswerInJSON(t *testing.T) {
 	tests := []struct {
 		name           string

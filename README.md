@@ -47,7 +47,13 @@ La réponse dépend du type de retour :
 - `RETURNS void` : `null` ;
 - autre type : la valeur JSON, un objet pour un type ligne ou des paramètres `OUT`.
 
-`/rpc` n'accepte aucun paramètre d'URL : filtrer, trier et paginer dans la fonction elle-même. Ne sont pas appelables : les procédures, les agrégats, les fonctions variadiques, celles dont un argument n'a pas de nom, et celles qui prennent ou renvoient des types internes (déclencheurs). `RAISE EXCEPTION` dans une fonction donne `invalid_input` (400) avec son message.
+`/rpc` n'accepte aucun paramètre d'URL : filtrer, trier et paginer dans la fonction elle-même. Ne sont pas appelables : les procédures, les agrégats, les fonctions variadiques, celles dont un argument n'a pas de nom, et celles qui prennent ou renvoient des types internes (déclencheurs). `RAISE EXCEPTION` dans une fonction donne `invalid_input` (400) avec son message, son `detail` et son `hint`, envoyés à tout appelant. Pour choisir le statut HTTP, la fonction lève `ERRCODE = 'PTxyz'`, où `xyz` est un statut d'erreur (400 à 599) : `error` prend alors le nom du statut (`payment_required` pour 402), `reason` vaut `raise_exception` et `code` le SQLSTATE.
+
+```sql
+RAISE EXCEPTION 'no credit left' USING ERRCODE = 'PT402', DETAIL = 'The balance is 0.', HINT = 'Top up the account.';
+```
+
+Un `PTxyz` hors de cette plage, ou tout autre `ERRCODE` que rest ne connaît pas, donne 500 `internal_error`.
 
 ### Erreurs
 
