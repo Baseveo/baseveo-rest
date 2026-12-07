@@ -10,49 +10,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/baseveo/baseveo-rest/internal/suggest"
+	"github.com/baseveo/baseveo-go/pgcondition"
+	"github.com/baseveo/baseveo-go/suggest"
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
-
-// conditionNames gives the name Postgres documents for each SQLSTATE this service reports to
-// callers (PostgreSQL manual, appendix "Error Codes"). Clients match on these names.
-var conditionNames = map[string]string{
-	"22000": "data_exception",
-	"22001": "string_data_right_truncation",
-	"22003": "numeric_value_out_of_range",
-	"22004": "null_value_not_allowed",
-	"22007": "invalid_datetime_format",
-	"22008": "datetime_field_overflow",
-	"22012": "division_by_zero",
-	"22021": "character_not_in_repertoire",
-	"22023": "invalid_parameter_value",
-	"22025": "invalid_escape_sequence",
-	"2202E": "array_subscript_error",
-	"22030": "duplicate_json_object_key_value",
-	"22032": "invalid_json_text",
-	"22P02": "invalid_text_representation",
-	"22P05": "untranslatable_character",
-	"23502": "not_null_violation",
-	"23503": "foreign_key_violation",
-	"23505": "unique_violation",
-	"23514": "check_violation",
-	"42501": "insufficient_privilege",
-	"42883": "undefined_function",
-	"428C9": "generated_always",
-	"57014": "query_canceled",
-	"P0001": "raise_exception",
-}
-
-// conditionName names a SQLSTATE; data exceptions without a name of their own share their class's.
-func conditionName(code string) string {
-	if name, known := conditionNames[code]; known {
-		return name
-	}
-	if strings.HasPrefix(code, "22") {
-		return "data_exception"
-	}
-	return ""
-}
 
 // translate turns Postgres errors the caller can fix into tables errors that keep everything
 // Postgres says about them, and leaves every other error as an internal one.
@@ -85,7 +46,7 @@ func (database *Database) translate(ctx context.Context, err error) error {
 		Kind:       kind,
 		Message:    postgresError.Message,
 		Code:       postgresError.Code,
-		Reason:     conditionName(postgresError.Code),
+		Reason:     pgcondition.Name(postgresError.Code),
 		Detail:     postgresError.Detail,
 		Hint:       postgresError.Hint,
 		Table:      postgresError.TableName,

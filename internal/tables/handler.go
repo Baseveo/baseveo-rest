@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 
+	"github.com/baseveo/baseveo-go/httperror"
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
 
@@ -40,56 +40,7 @@ func (handler *Handler) Routes() http.Handler {
 	router.HandleFunc("PATCH /{table}", handler.update)
 	router.HandleFunc("DELETE /{table}", handler.remove)
 	router.HandleFunc("POST /rpc/{function}", handler.call)
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if _, pattern := router.Handler(request); pattern != "" {
-			router.ServeHTTP(writer, request)
-			return
-		}
-		writeUnmatched(writer, request, router)
-	})
-}
-
-// writeUnmatched lets the router decide between 404 and 405, and which methods to put in
-// Allow, then answers in JSON instead of the router's plain text.
-func writeUnmatched(writer http.ResponseWriter, request *http.Request, router *http.ServeMux) {
-	outcome := &statusRecorder{header: http.Header{}}
-	router.ServeHTTP(outcome, request)
-	switch outcome.status {
-	case http.StatusNotFound:
-		writeResponse(writer, http.StatusNotFound, errorResponse{
-			Error:   "not_found",
-			Reason:  "unknown_route",
-			Message: "no route " + request.Method + " " + request.URL.Path,
-		})
-	case http.StatusMethodNotAllowed:
-		allow := outcome.header.Get("Allow")
-		writer.Header().Set("Allow", allow)
-		writeResponse(writer, http.StatusMethodNotAllowed, errorResponse{
-			Error:    "method_not_allowed",
-			Message:  request.Method + " is not accepted on " + request.URL.Path,
-			Expected: strings.Split(allow, ", "),
-		})
-	default:
-		// Redirects to the clean form of a path: nothing to translate.
-		router.ServeHTTP(writer, request)
-	}
-}
-
-// statusRecorder keeps the status and headers a handler writes, and drops its body.
-type statusRecorder struct {
-	header http.Header
-	status int
-}
-
-func (recorder *statusRecorder) Header() http.Header { return recorder.header }
-
-func (recorder *statusRecorder) WriteHeader(status int) { recorder.status = status }
-
-func (recorder *statusRecorder) Write(body []byte) (int, error) {
-	if recorder.status == 0 {
-		recorder.status = http.StatusOK
-	}
-	return len(body), nil
+	return httperror.WithJSONErrors(router)
 }
 
 type statementBuilder func(table query.Table, parameters url.Values, body []byte) (query.Statement, error)

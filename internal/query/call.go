@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/baseveo/baseveo-rest/internal/suggest"
+	"github.com/baseveo/baseveo-go/suggest"
 )
 
 // Argument is an input argument of a function, as described by the Postgres catalog.

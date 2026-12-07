@@ -3,7 +3,7 @@ package query
 import (
 	"unicode/utf8"
 
-	"github.com/baseveo/baseveo-rest/internal/suggest"
+	"github.com/baseveo/baseveo-go/suggest"
 )
 
 // Reasons of an Error: one per case a client may want to handle on its own. They are part of

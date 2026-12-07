@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/baseveo/baseveo-rest/internal/suggest"
+	"github.com/baseveo/baseveo-go/suggest"
 )
 
 var comparisonOperators = map[string]string{

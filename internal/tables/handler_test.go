@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/baseveo/baseveo-go/suggest"
 	"github.com/baseveo/baseveo-rest/internal/query"
-	"github.com/baseveo/baseveo-rest/internal/suggest"
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
 
