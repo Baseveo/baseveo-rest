@@ -60,13 +60,13 @@ func TestAnUpsertCanMatchRowsOnAnotherUniqueColumn(t *testing.T) {
 
 func TestUpsertMistakesAreTheClientsToFix(t *testing.T) {
 	tests := []struct {
-		name         string
-		target       string
-		body         string
-		expectedCode string
+		name           string
+		target         string
+		body           string
+		expectedReason string
 	}{
-		{name: "columns without a unique constraint", target: "/members?on_conflict=name", body: `{"email":"a@example.com","name":"A"}`, expectedCode: "42P10"},
-		{name: "the same key twice", target: "/settings", body: `[{"key":"a","value":"1"},{"key":"a","value":"2"}]`, expectedCode: "21000"},
+		{name: "columns without a unique constraint", target: "/members?on_conflict=name", body: `{"email":"a@example.com","name":"A"}`, expectedReason: "invalid_column_reference"},
+		{name: "the same key twice", target: "/settings", body: `[{"key":"a","value":"1"},{"key":"a","value":"2"}]`, expectedReason: "cardinality_violation"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -76,7 +76,7 @@ func TestUpsertMistakesAreTheClientsToFix(t *testing.T) {
 			recorder := merge(http.MethodPost, test.target, test.body)
 
 			assert.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
-			assert.Equal(t, test.expectedCode, decodeError(t, recorder)["code"])
+			assert.Equal(t, test.expectedReason, decodeError(t, recorder)["reason"])
 		})
 	}
 }

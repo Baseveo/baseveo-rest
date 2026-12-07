@@ -1,5 +1,5 @@
-github.com/baseveo/baseveo-go v0.7.0 h1:i5KuGqonK3RZDlbZ6C+C4CedfUHZtKjiDlWS1MLWQZ4=
-github.com/baseveo/baseveo-go v0.7.0/go.mod h1:BoUHn9lepj9wIFAouCkk2+qTYjvmatR838nSfYUJGkQ=
+github.com/baseveo/baseveo-go v0.8.0 h1:RcltWhwEiHk4pypakPXoR/nDvOFlp6DDJTaSm7D7YmE=
+github.com/baseveo/baseveo-go v0.8.0/go.mod h1:BoUHn9lepj9wIFAouCkk2+qTYjvmatR838nSfYUJGkQ=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=
 github.com/jackc/pgpassfile v1.0.0/go.mod h1:CEx0iS5ambNFdcRtxPj5JhEz+xB6uRky5eyVu/W2HEg=

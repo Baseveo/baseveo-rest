@@ -3,7 +3,7 @@ module github.com/baseveo/baseveo-rest
 go 1.27.0
 
 require (
-	github.com/baseveo/baseveo-go v0.7.0
+	github.com/baseveo/baseveo-go v0.8.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stretchr/testify v1.12.1
 )

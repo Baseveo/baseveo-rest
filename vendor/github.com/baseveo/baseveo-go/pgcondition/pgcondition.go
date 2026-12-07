@@ -7,6 +7,7 @@ package pgcondition
 // the SQLSTATEs the services commonly meet. Clients match on these names rather than on codes.
 var conditionNames = map[string]string{
 	"0A000": "feature_not_supported",
+	"21000": "cardinality_violation",
 	"22000": "data_exception",
 	"22001": "string_data_right_truncation",
 	"22003": "numeric_value_out_of_range",
@@ -67,6 +68,7 @@ var conditionNames = map[string]string{
 
 // classNames names the class of a SQLSTATE, for codes without a name of their own above.
 var classNames = map[string]string{
+	"21": "cardinality_violation",
 	"22": "data_exception",
 	"23": "integrity_constraint_violation",
 	"25": "invalid_transaction_state",
