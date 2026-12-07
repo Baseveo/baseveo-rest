@@ -28,6 +28,10 @@ CREATE FUNCTION integration.refuse() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RA
 CREATE FUNCTION integration.charge() RETURNS int LANGUAGE plpgsql AS $$ BEGIN
 	RAISE EXCEPTION 'no credit left' USING ERRCODE = 'PT402', DETAIL = 'The balance is 0.', HINT = 'Top up the account.';
 END $$;
+CREATE FUNCTION integration.charge_with_reason() RETURNS int LANGUAGE plpgsql AS $$ BEGIN
+	RAISE EXCEPTION 'no credit left' USING ERRCODE = 'PT402',
+		DETAIL = '{"reason": "insufficient_credit", "detail": "The balance is 0."}', HINT = 'Top up the account.';
+END $$;
 CREATE FUNCTION integration.succeed_loudly() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'odd' USING ERRCODE = 'PT200'; END $$;
 CREATE FUNCTION integration.unnamed(int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$;
 CREATE FUNCTION integration.secret() RETURNS text LANGUAGE sql AS $$ SELECT 'hidden' $$;
@@ -35,7 +39,7 @@ CREATE FUNCTION integration.secret() RETURNS text LANGUAGE sql AS $$ SELECT 'hid
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA integration FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION integration.add_todo, integration.my_todos TO authenticated;
 GRANT EXECUTE ON FUNCTION integration.double(int), integration.double(int, int), integration.nothing,
-    integration.split, integration.echo, integration.refuse, integration.unnamed, integration.charge, integration.succeed_loudly TO anon;
+    integration.split, integration.echo, integration.refuse, integration.unnamed, integration.charge, integration.charge_with_reason, integration.succeed_loudly TO anon;
 `
 
 func newFunctionClient(t *testing.T) client {
@@ -66,6 +70,22 @@ func TestAFunctionSetsTheHTTPStatusOfItsError(t *testing.T) {
 	assert.JSONEq(t, `{
 		"error": "payment_required",
 		"reason": "raise_exception",
+		"message": "no credit left",
+		"code": "PT402",
+		"detail": "The balance is 0.",
+		"hint": "Top up the account."
+	}`, recorder.Body.String())
+}
+
+func TestAFunctionNamesTheReasonOfItsError(t *testing.T) {
+	asAnon := newFunctionClient(t).as("anon", "")
+
+	recorder := asAnon(http.MethodPost, "/rpc/charge_with_reason", ``)
+
+	assert.Equal(t, http.StatusPaymentRequired, recorder.Code)
+	assert.JSONEq(t, `{
+		"error": "payment_required",
+		"reason": "insufficient_credit",
 		"message": "no credit left",
 		"code": "PT402",
 		"detail": "The balance is 0.",

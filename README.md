@@ -53,6 +53,13 @@ La réponse dépend du type de retour :
 RAISE EXCEPTION 'no credit left' USING ERRCODE = 'PT402', DETAIL = 'The balance is 0.', HINT = 'Top up the account.';
 ```
 
+Pour nommer le cas, la fonction écrit `DETAIL` en objet JSON : `reason` (en `snake_case`) devient le `reason` de la réponse, et `detail` son `detail`. Tout autre `DETAIL` est renvoyé tel quel.
+
+```sql
+RAISE EXCEPTION 'no credit left' USING ERRCODE = 'PT402',
+  DETAIL = '{"reason": "insufficient_credit", "detail": "The balance is 0."}';
+```
+
 Un `PTxyz` hors de cette plage, ou tout autre `ERRCODE` que rest ne connaît pas, donne 500 `internal_error`.
 
 ### Erreurs

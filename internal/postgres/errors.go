@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -33,6 +35,24 @@ func chosenStatus(code string) (int, bool) {
 		return 0, false
 	}
 	return status, true
+}
+
+// functionReasonPattern is what a reason a function chooses may look like: the snake_case of
+// every other reason, so that clients can match on it the same way.
+var functionReasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// functionReason reads the reason a function named for its error. RAISE has no field for it, so
+// the function writes DETAIL as a JSON object: {"reason": "insufficient_credit", "detail": "..."}.
+// Any other DETAIL, JSON or not, is returned as it is, with no reason.
+func functionReason(detail string) (reason, remainingDetail string) {
+	var named struct {
+		Reason *string `json:"reason"`
+		Detail string  `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(detail), &named); err != nil || named.Reason == nil || !functionReasonPattern.MatchString(*named.Reason) {
+		return "", detail
+	}
+	return *named.Reason, named.Detail
 }
 
 // translate turns Postgres errors the caller can fix into tables errors that keep everything
@@ -80,6 +100,11 @@ func (database *Database) translate(ctx context.Context, err error) error {
 	if chosen {
 		// pgcondition has no name for PT codes: they are rest's, not Postgres's.
 		translated.Reason = pgcondition.Name(raiseExceptionCode)
+	}
+	if chosen || postgresError.Code == raiseExceptionCode {
+		if reason, detail := functionReason(postgresError.Detail); reason != "" {
+			translated.Reason, translated.Detail = reason, detail
+		}
 	}
 	if postgresError.ConstraintName != "" && postgresError.TableName != "" {
 		columns, lookupError := database.constraintColumns(ctx, postgresError.SchemaName, postgresError.TableName, postgresError.ConstraintName)
