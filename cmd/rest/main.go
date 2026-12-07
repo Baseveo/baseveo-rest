@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/baseveo/baseveo-go/gatewayauth"
+	"github.com/baseveo/baseveo-go/requestid"
 	"github.com/baseveo/baseveo-rest/internal/config"
 	"github.com/baseveo/baseveo-rest/internal/health"
 	"github.com/baseveo/baseveo-rest/internal/postgres"
@@ -27,6 +28,10 @@ const (
 )
 
 func main() {
+	// Every log line written with a request's context carries the gateway's request ID. The
+	// default handler cannot be wrapped: it writes through the log package, which SetDefault
+	// sends back to slog.
+	slog.SetDefault(slog.New(requestid.LogHandler(slog.NewTextHandler(os.Stderr, nil))))
 	if err := run(); err != nil {
 		slog.Error("service stopped", "error", err)
 		os.Exit(1)
@@ -68,7 +73,7 @@ func run() error {
 	address := ":" + settings.Port
 	server := &http.Server{
 		Addr:              address,
-		Handler:           router,
+		Handler:           requestid.Middleware(router),
 		ReadHeaderTimeout: readHeaderTimeout,
 	}
 
