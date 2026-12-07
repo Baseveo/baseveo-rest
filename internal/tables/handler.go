@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -45,21 +46,40 @@ func (handler *Handler) Routes() http.Handler {
 	return httperror.WithJSONErrors(router)
 }
 
-type statementBuilder func(table query.Table, parameters url.Values, body []byte) (query.Statement, error)
+type statementBuilder func(table query.Table, parameters url.Values, body []byte, options query.Options) (query.Statement, error)
 
 // preparer looks up what a request targets and builds the statement to run.
-type preparer func(request *http.Request, body []byte) (query.Statement, error)
+type preparer func(request *http.Request, body []byte, options query.Options) (query.Statement, error)
 
 // onTable looks the table of the path up in the catalog, then builds the statement with build.
 func (handler *Handler) onTable(build statementBuilder) preparer {
-	return func(request *http.Request, body []byte) (query.Statement, error) {
+	return func(request *http.Request, body []byte, options query.Options) (query.Statement, error) {
 		table, err := handler.database.Table(request.Context(), request.PathValue("table"))
 		if err != nil {
 			return query.Statement{}, err
 		}
-		return build(table, request.URL.Query(), body)
+		return build(table, request.URL.Query(), body, options)
 	}
 }
+
+// route is how a kind of request is served.
+type route struct {
+	successStatus int
+	// minimalStatus answers a write that asked for return=minimal.
+	minimalStatus int
+	readsBody     bool
+	preferences   preferenceValues
+	// contentRange sends which rows the response holds, and how many there are when counted.
+	contentRange bool
+}
+
+var (
+	readRoute   = route{successStatus: http.StatusOK, preferences: readPreferences, contentRange: true}
+	insertRoute = route{successStatus: http.StatusCreated, minimalStatus: http.StatusCreated, readsBody: true, preferences: writePreferences}
+	updateRoute = route{successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, readsBody: true, preferences: writePreferences}
+	deleteRoute = route{successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, preferences: writePreferences}
+	callRoute   = route{successStatus: http.StatusOK, readsBody: true, preferences: callPreferences}
+)
 
 // errorResponse is the error format of decision 0016: error and message always, every other
 // field only when it has a value.
@@ -81,29 +101,29 @@ type errorResponse struct {
 }
 
 func (handler *Handler) read(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, false, handler.onTable(func(table query.Table, parameters url.Values, _ []byte) (query.Statement, error) {
-		return query.BuildRead(table, parameters, handler.maxRows)
+	handler.serve(writer, request, readRoute, handler.onTable(func(table query.Table, parameters url.Values, _ []byte, options query.Options) (query.Statement, error) {
+		return query.BuildRead(table, parameters, handler.maxRows, options)
 	}))
 }
 
 func (handler *Handler) insert(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusCreated, true, handler.onTable(query.BuildInsert))
+	handler.serve(writer, request, insertRoute, handler.onTable(query.BuildInsert))
 }
 
 func (handler *Handler) update(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, true, handler.onTable(query.BuildUpdate))
+	handler.serve(writer, request, updateRoute, handler.onTable(query.BuildUpdate))
 }
 
 func (handler *Handler) remove(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, false, handler.onTable(func(table query.Table, parameters url.Values, _ []byte) (query.Statement, error) {
-		return query.BuildDelete(table, parameters)
+	handler.serve(writer, request, deleteRoute, handler.onTable(func(table query.Table, parameters url.Values, _ []byte, options query.Options) (query.Statement, error) {
+		return query.BuildDelete(table, parameters, options)
 	}))
 }
 
 // call runs a function of the API schema with the named arguments of the JSON body. Postgres
 // checks that the caller's role may execute it.
 func (handler *Handler) call(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, http.StatusOK, true, func(request *http.Request, body []byte) (query.Statement, error) {
+	handler.serve(writer, request, callRoute, func(request *http.Request, body []byte, _ query.Options) (query.Statement, error) {
 		versions, err := handler.database.Functions(request.Context(), request.PathValue("function"))
 		if err != nil {
 			return query.Statement{}, err
@@ -112,18 +132,19 @@ func (handler *Handler) call(writer http.ResponseWriter, request *http.Request) 
 	})
 }
 
-func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request, successStatus int, readsBody bool, prepare preparer) {
+func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request, kind route, prepare preparer) {
 	caller, identified := callerFrom(request)
 	if !identified {
 		writeError(writer, http.StatusUnauthorized, "missing_identity", "requests must come through the gateway")
 		return
 	}
-	if !checkNegotiation(writer, request) {
+	options, negotiated := negotiate(writer, request, kind.preferences)
+	if !negotiated {
 		return
 	}
 
 	var body []byte
-	if readsBody {
+	if kind.readsBody {
 		var err error
 		body, err = io.ReadAll(http.MaxBytesReader(writer, request.Body, maximumRequestBodyBytes))
 		var tooLarge *http.MaxBytesError
@@ -137,7 +158,7 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		}
 	}
 
-	statement, err := prepare(request, body)
+	statement, err := prepare(request, body, options)
 	if err != nil {
 		writePreparationError(writer, request, err)
 		return
@@ -149,13 +170,33 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 
+	if statement.Minimal {
+		writer.WriteHeader(kind.minimalStatus)
+		return
+	}
+	if kind.contentRange {
+		writer.Header().Set("Content-Range", contentRange(statement.Offset, result))
+	}
 	writer.Header().Set("Content-Type", "application/json")
 	// Rows may hold user-written HTML; nosniff stops browsers from rendering the JSON as a page.
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.WriteHeader(successStatus)
-	if _, err := writer.Write(result); err != nil { //nolint:gosec // JSON built by Postgres, served as application/json with nosniff
+	writer.WriteHeader(kind.successStatus)
+	if _, err := writer.Write(result.Body); err != nil { //nolint:gosec // JSON built by Postgres, served as application/json with nosniff
 		slog.WarnContext(request.Context(), "response not written", "error", err)
 	}
+}
+
+// contentRange writes which rows a read returns, counted from 0, and how many pass its
+// filters: "0-19/134", "*/0" when none came back, and "*" for a total not asked for.
+func contentRange(offset int, result Result) string {
+	total := "*"
+	if result.Total != nil {
+		total = strconv.FormatInt(*result.Total, 10)
+	}
+	if result.Rows == 0 {
+		return "*/" + total
+	}
+	return strconv.Itoa(offset) + "-" + strconv.FormatInt(int64(offset)+result.Rows-1, 10) + "/" + total
 }
 
 // callerFrom trusts the identity headers because only the gateway can reach this service.

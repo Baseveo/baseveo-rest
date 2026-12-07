@@ -87,5 +87,15 @@ type Database interface {
 	// ErrFunctionNotFound.
 	Functions(ctx context.Context, name string) ([]query.Function, error)
 	// Run executes the statement as the caller's role and returns its JSON result.
-	Run(ctx context.Context, caller Caller, statement query.Statement) ([]byte, error)
+	Run(ctx context.Context, caller Caller, statement query.Statement) (Result, error)
+}
+
+// Result is what a statement returned.
+type Result struct {
+	// Body is the JSON result; nil for a minimal statement.
+	Body []byte
+	// Rows is the number of rows in Body, for statements over a table.
+	Rows int64
+	// Total is the number of rows that pass a read's filters, when the read asked for a count.
+	Total *int64
 }

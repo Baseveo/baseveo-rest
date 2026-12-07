@@ -25,6 +25,8 @@ var todos = query.Table{
 // fakeDatabase knows the todos table and records what it is asked to run.
 type fakeDatabase struct {
 	result     string
+	rows       int64
+	total      *int64
 	runError   error
 	ran        []query.Statement
 	lastCaller tables.Caller
@@ -46,13 +48,13 @@ func (database *fakeDatabase) Functions(_ context.Context, name string) ([]query
 	return []query.Function{addTodo}, nil
 }
 
-func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, statement query.Statement) ([]byte, error) {
+func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, statement query.Statement) (tables.Result, error) {
 	database.ran = append(database.ran, statement)
 	database.lastCaller = caller
 	if database.runError != nil {
-		return nil, database.runError
+		return tables.Result{}, database.runError
 	}
-	return []byte(database.result), nil
+	return tables.Result{Body: []byte(database.result), Rows: database.rows, Total: database.total}, nil
 }
 
 func serve(t *testing.T, database *fakeDatabase, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {

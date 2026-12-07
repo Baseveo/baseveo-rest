@@ -77,9 +77,17 @@ func newClient(t *testing.T, extraFixtures ...string) client {
 }
 
 func (client client) as(role, userID string) func(method, target, body string) *httptest.ResponseRecorder {
+	return client.withHeaders(role, userID, nil)
+}
+
+// withHeaders is as, with headers added to every request.
+func (client client) withHeaders(role, userID string, headers map[string]string) func(method, target, body string) *httptest.ResponseRecorder {
 	return func(method, target, body string) *httptest.ResponseRecorder {
 		client.t.Helper()
 		request := httptest.NewRequestWithContext(client.t.Context(), method, target, strings.NewReader(body))
+		for name, value := range headers {
+			request.Header.Set(name, value)
+		}
 		request.Header.Set(tables.RoleHeader, role)
 		if userID != "" {
 			request.Header.Set(tables.UserIDHeader, userID)

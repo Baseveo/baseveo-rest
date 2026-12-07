@@ -25,10 +25,19 @@ type Table struct {
 	Columns []Column
 }
 
-// Statement is SQL text with its bound arguments. It returns a single text value: a JSON array.
+// Statement is SQL text with its bound arguments. It returns one row: the JSON result as text,
+// then, when CountsRows is set, the number of rows the result holds.
 type Statement struct {
 	SQL       string
 	Arguments []any
+	// CountsRows is set on statements over a table, whose second column is the number of rows.
+	CountsRows bool
+	// Minimal statements return no rows: their result is NULL.
+	Minimal bool
+	// Offset is the first row of a read, for the Content-Range of the response.
+	Offset int
+	// Count, when set, counts the rows that pass the read's filters.
+	Count *Count
 }
 
 func (table Table) column(name string) (Column, bool) {

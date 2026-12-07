@@ -16,9 +16,22 @@ Le gateway publie le service sous `/rest/v1` et retire ce préfixe. Il fournit a
 | `DELETE /{table}?filtres` | supprime les lignes filtrées | 200 |
 | `POST /rpc/{fonction}` | appelle une fonction avec un objet JSON d'arguments nommés | 200 |
 
-Chaque méthode sur une table répond un tableau JSON des lignes concernées. `PATCH` et `DELETE` exigent au moins un filtre.
+Chaque méthode sur une table répond un tableau JSON des lignes concernées. `PATCH` et `DELETE` exigent au moins un filtre. Choix de conception de cette API étendue : `baseveo-docs/decisions/0017-api-rest-complete.md`.
 
-Les en-têtes que rest n'appliquerait pas sont refusés plutôt qu'ignorés. `Accept` doit admettre `application/json` (`*/*` et `application/*` suffisent ; sans `Accept`, tout va) : sinon 406 `not_acceptable`. `Prefer` n'accepte que `return=representation`, ce que rest fait toujours : toute autre préférence (`return=minimal`, `count=exact`, `resolution=…`) donne 400 `unsupported_preference`.
+### En-têtes
+
+Les en-têtes que rest n'appliquerait pas sont refusés plutôt qu'ignorés :
+
+- `Accept` doit admettre `application/json` (`*/*` et `application/*` suffisent ; sans `Accept`, tout va) : sinon 406 `not_acceptable`.
+- `Range` est refusé (400 `unsupported_header`) : la pagination passe par `limit` et `offset`.
+- `Prefer` n'accepte que ce que la requête applique ; toute autre préférence donne 400 `unsupported_preference` (les valeurs acceptées dans `expected`), et deux valeurs contraires 400 `conflicting_preferences` :
+  - lecture : `count=exact` (lignes visibles qui passent les filtres, sans `limit` ni `offset`), `count=planned` (estimation du planificateur, sans lire la table) ou `count=estimated` (exact jusqu'à `MAX_ROWS`, estimé au-delà) ;
+  - écriture : `return=representation` (par défaut) ou `return=minimal` : pas de corps, 201 pour `POST`, 204 pour `PATCH` et `DELETE`. L'instruction n'a pas de `RETURNING` : le rôle n'a besoin ni de `SELECT` ni d'une politique de lecture, ce qui permet d'écrire dans une table qu'il ne peut pas lire. `select` est alors refusé (`select_with_minimal_return`) ;
+  - `/rpc` : `return=representation` seulement.
+
+Une lecture répond `Content-Range` : les lignes renvoyées, comptées à partir de 0, puis le total s'il a été demandé (`0-19/134`, `0-19/*`, `*/0` quand aucune ligne ne revient). Le statut reste 200.
+
+Les estimations de `count=planned` et `count=estimated` tiennent compte des politiques RLS dans le plan, mais viennent des statistiques de toute la table : un rôle peut en déduire un ordre de grandeur de sa taille. `count=exact` ne compte que les lignes visibles.
 
 ### Paramètres
 
@@ -71,7 +84,7 @@ Format de la décision 0016 : `{"error", "message"}`, plus des champs facultatif
 `reason` précise le cas :
 
 - `not_found` : `unknown_table`, `unknown_function`, `unknown_route` ;
-- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference` ;
+- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference`, `conflicting_preferences`, `unsupported_header`, `select_with_minimal_return` ;
 - erreurs de Postgres : le nom de la condition Postgres, par exemple `unique_violation`, `foreign_key_violation`, `not_null_violation`, `check_violation`, `invalid_text_representation`, `insufficient_privilege` ou `raise_exception`.
 
 Erreurs de requête :

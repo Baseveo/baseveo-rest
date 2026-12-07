@@ -24,6 +24,7 @@ const (
 	ReasonUnknownArgument      = "unknown_argument"
 	ReasonNoMatchingVersion    = "no_matching_version"
 	ReasonAmbiguousVersion     = "ambiguous_version"
+	ReasonSelectWithMinimal    = "select_with_minimal_return"
 )
 
 // BodyParameter names the request body in Error.Parameter.

@@ -81,7 +81,7 @@ func TestReadErrorsSayWhereTheQueryIsWrongAndWhatWouldFit(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := query.BuildRead(todos, parameters(t, test.rawQuery), maxRows)
+			_, err := query.BuildRead(todos, parameters(t, test.rawQuery), maxRows, query.Options{})
 
 			var queryError *query.Error
 			require.ErrorAs(t, err, &queryError)
@@ -100,7 +100,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "invalid JSON points at the faulty character",
 			build: func() error {
-				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`{"title": "milk",}`))
+				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`{"title": "milk",}`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonInvalidBody, Message: "the body must be a JSON object or an array of objects", Parameter: query.BodyParameter, Position: 18},
@@ -108,7 +108,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "position of invalid JSON counts characters, not bytes",
 			build: func() error {
-				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`{"title": "œufs" "x"}`))
+				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`{"title": "œufs" "x"}`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonInvalidBody, Message: "the body must be a JSON object or an array of objects", Parameter: query.BodyParameter, Position: 18},
@@ -116,7 +116,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "mistyped column in the body",
 			build: func() error {
-				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`{"titel":"milk"}`))
+				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`{"titel":"milk"}`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonUnknownColumn, Message: `unknown column "titel" in body`, Parameter: query.BodyParameter, Suggestion: "title"},
@@ -124,7 +124,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "empty array",
 			build: func() error {
-				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`[]`))
+				_, err := query.BuildInsert(todos, parameters(t, ""), []byte(`[]`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonEmptyBody, Message: "the body must contain at least one row", Parameter: query.BodyParameter},
@@ -132,7 +132,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "read parameter on a write",
 			build: func() error {
-				_, err := query.BuildInsert(todos, parameters(t, "limit=1"), []byte(`{"title":"milk"}`))
+				_, err := query.BuildInsert(todos, parameters(t, "limit=1"), []byte(`{"title":"milk"}`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonUnexpectedParameter, Message: "limit is only accepted on GET", Parameter: "limit", Expected: []string{"select"}},
@@ -140,7 +140,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "update without a filter",
 			build: func() error {
-				_, err := query.BuildUpdate(todos, parameters(t, ""), []byte(`{"done":true}`))
+				_, err := query.BuildUpdate(todos, parameters(t, ""), []byte(`{"done":true}`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonMissingFilter, Message: "add at least one filter, for example id=eq.1"},
@@ -148,7 +148,7 @@ func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 		{
 			name: "update with an empty object",
 			build: func() error {
-				_, err := query.BuildUpdate(todos, parameters(t, "id=eq.1"), []byte(`{}`))
+				_, err := query.BuildUpdate(todos, parameters(t, "id=eq.1"), []byte(`{}`), query.Options{})
 				return err
 			},
 			expected: query.Error{Reason: query.ReasonEmptyBody, Message: "the body must set at least one column", Parameter: query.BodyParameter},

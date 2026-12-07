@@ -39,7 +39,7 @@ var isValues = map[string]string{
 }
 
 // BuildRead builds a SELECT. Without a limit, or with a larger one, at most maxRows rows are returned.
-func BuildRead(table Table, parameters url.Values, maxRows int) (Statement, error) {
+func BuildRead(table Table, parameters url.Values, maxRows int, options Options) (Statement, error) {
 	statement := &builder{}
 
 	columns, err := selectList(table, parameters.Get("select"))
@@ -63,11 +63,19 @@ func BuildRead(table Table, parameters url.Values, maxRows int) (Statement, erro
 		return Statement{}, err
 	}
 
+	source := " FROM " + table.identifier() + where
+	var count *Count
+	if options.Count != CountNone {
+		// Taken before LIMIT and OFFSET are bound, so the count binds only the filters' values.
+		count = &Count{Mode: options.Count, Source: source, Arguments: slices.Clone(statement.arguments), ExactUpTo: maxRows}
+	}
 	statement.sql = fmt.Sprintf(
-		"SELECT coalesce(json_agg(selected), '[]'::json)::text FROM (SELECT %s FROM %s%s%s LIMIT %s OFFSET %s) AS selected",
-		columns, table.identifier(), where, order, statement.bind(min(limit, maxRows)), statement.bind(offset),
+		"SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT %s%s%s LIMIT %s OFFSET %s) AS selected",
+		columns, source, order, statement.bind(min(limit, maxRows)), statement.bind(offset),
 	)
-	return statement.build(), nil
+	built := statement.build()
+	built.CountsRows, built.Offset, built.Count = true, offset, count
+	return built, nil
 }
 
 // maximumRowShapes bounds how many INSERTs one request can generate.
@@ -76,11 +84,11 @@ const maximumRowShapes = 100
 // BuildInsert builds an INSERT from a JSON object or array of objects. A column missing from a
 // row gets its default, even when other rows set it: rows are grouped by the set of columns they
 // set, and each group gets its own INSERT within one statement.
-func BuildInsert(table Table, parameters url.Values, body []byte) (Statement, error) {
+func BuildInsert(table Table, parameters url.Values, body []byte, options Options) (Statement, error) {
 	if err := rejectUnexpected(parameters, mutationParameters, false); err != nil {
 		return Statement{}, err
 	}
-	returning, err := selectList(table, parameters.Get("select"))
+	returning, err := returningClause(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -100,25 +108,29 @@ func BuildInsert(table Table, parameters url.Values, body []byte) (Statement, er
 		var insert string
 		if len(shape.columns) == 0 {
 			// An empty object takes every default; DEFAULT VALUES inserts a single row.
-			insert = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES RETURNING %s", table.identifier(), returning)
+			insert = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES%s", table.identifier(), returning)
 		} else {
 			encodedRows, err := json.Marshal(shape.rows)
 			if err != nil {
 				return Statement{}, fmt.Errorf("encode rows: %w", err)
 			}
 			columnList := strings.Join(shape.columns, ", ")
-			insert = fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM json_populate_recordset(NULL::%s, %s::json) RETURNING %s",
+			insert = fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM json_populate_recordset(NULL::%s, %s::json)%s",
 				table.identifier(), columnList, columnList, table.identifier(), statement.bind(string(encodedRows)), returning)
 		}
 		inserts = append(inserts, fmt.Sprintf("%s AS (%s)", name, insert))
 		selects = append(selects, "SELECT * FROM "+name)
 	}
 
-	statement.sql = fmt.Sprintf(
-		"WITH %s SELECT coalesce(json_agg(inserted), '[]'::json)::text FROM (%s) AS inserted",
-		strings.Join(inserts, ", "), strings.Join(selects, " UNION ALL "),
-	)
-	return statement.build(), nil
+	if options.Minimal {
+		statement.sql = fmt.Sprintf("WITH %s %s", strings.Join(inserts, ", "), minimalResult)
+	} else {
+		statement.sql = fmt.Sprintf(
+			"WITH %s SELECT coalesce(json_agg(inserted), '[]'::json)::text, count(*) FROM (%s) AS inserted",
+			strings.Join(inserts, ", "), strings.Join(selects, " UNION ALL "),
+		)
+	}
+	return statement.forTable(options), nil
 }
 
 type rowShape struct {
@@ -156,8 +168,8 @@ func groupByShape(table Table, rows []map[string]json.RawMessage) ([]rowShape, e
 
 // BuildUpdate builds an UPDATE setting the columns of a JSON object on the rows matching the
 // filters. At least one filter is required, so a forgotten filter cannot rewrite a whole table.
-func BuildUpdate(table Table, parameters url.Values, body []byte) (Statement, error) {
-	returning, err := selectList(table, parameters.Get("select"))
+func BuildUpdate(table Table, parameters url.Values, body []byte, options Options) (Statement, error) {
+	returning, err := returningClause(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -188,17 +200,15 @@ func BuildUpdate(table Table, parameters url.Values, body []byte) (Statement, er
 	}
 
 	columnList := strings.Join(columns, ", ")
-	statement.sql = fmt.Sprintf(
-		"WITH updated AS (UPDATE %s SET (%s) = (SELECT %s FROM json_populate_record(NULL::%s, %s::json))%s RETURNING %s) "+
-			"SELECT coalesce(json_agg(updated), '[]'::json)::text FROM updated",
-		table.identifier(), columnList, columnList, table.identifier(), source, where, returning,
-	)
-	return statement.build(), nil
+	update := fmt.Sprintf("UPDATE %s SET (%s) = (SELECT %s FROM json_populate_record(NULL::%s, %s::json))%s%s",
+		table.identifier(), columnList, columnList, table.identifier(), source, where, returning)
+	statement.sql = wrapWrite("updated", update, options)
+	return statement.forTable(options), nil
 }
 
 // BuildDelete builds a DELETE of the rows matching the filters, which are required.
-func BuildDelete(table Table, parameters url.Values) (Statement, error) {
-	returning, err := selectList(table, parameters.Get("select"))
+func BuildDelete(table Table, parameters url.Values, options Options) (Statement, error) {
+	returning, err := returningClause(table, parameters, options)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -207,11 +217,39 @@ func BuildDelete(table Table, parameters url.Values) (Statement, error) {
 	if err != nil {
 		return Statement{}, err
 	}
-	statement.sql = fmt.Sprintf(
-		"WITH deleted AS (DELETE FROM %s%s RETURNING %s) SELECT coalesce(json_agg(deleted), '[]'::json)::text FROM deleted",
-		table.identifier(), where, returning,
-	)
-	return statement.build(), nil
+	statement.sql = wrapWrite("deleted", fmt.Sprintf("DELETE FROM %s%s%s", table.identifier(), where, returning), options)
+	return statement.forTable(options), nil
+}
+
+// minimalResult ends a statement whose rows are not sent back: no JSON, no rows counted.
+const minimalResult = "SELECT NULL::text, 0::bigint"
+
+// wrapWrite turns a data-modifying statement into one that returns its rows as JSON, or
+// nothing at all for a minimal one.
+func wrapWrite(name, write string, options Options) string {
+	if options.Minimal {
+		return fmt.Sprintf("WITH %s AS (%s) %s", name, write, minimalResult)
+	}
+	return fmt.Sprintf("WITH %s AS (%s) SELECT coalesce(json_agg(%s), '[]'::json)::text, count(*) FROM %s", name, write, name, name)
+}
+
+// returningClause is the RETURNING of a write. A minimal write has none: with RETURNING,
+// Postgres would require SELECT on the columns and apply the table's read policies.
+func returningClause(table Table, parameters url.Values, options Options) (string, error) {
+	if options.Minimal {
+		if parameters.Has("select") {
+			return "", &Error{
+				Reason: ReasonSelectWithMinimal, Parameter: "select",
+				Message: "return=minimal sends no rows back: remove select, or ask for return=representation",
+			}
+		}
+		return "", nil
+	}
+	columns, err := selectList(table, parameters.Get("select"))
+	if err != nil {
+		return "", err
+	}
+	return " RETURNING " + columns, nil
 }
 
 var (
@@ -231,6 +269,13 @@ func (statement *builder) bind(value any) string {
 
 func (statement *builder) build() Statement {
 	return Statement{SQL: statement.sql, Arguments: statement.arguments}
+}
+
+// forTable builds a statement over a table, which counts the rows it returns.
+func (statement *builder) forTable(options Options) Statement {
+	built := statement.build()
+	built.CountsRows, built.Minimal = true, options.Minimal
+	return built
 }
 
 func (statement *builder) requiredWhere(table Table, parameters url.Values) (string, error) {
