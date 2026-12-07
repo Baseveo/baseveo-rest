@@ -74,7 +74,7 @@ func BuildRead(table Table, parameters url.Values, maxRows int, options Options)
 		columns, source, order, statement.bind(min(limit, maxRows)), statement.bind(offset),
 	)
 	built := statement.build()
-	built.CountsRows, built.Offset, built.Count = true, offset, count
+	built.CountsRows, built.Offset, built.Count, built.Single = true, offset, count, options.Single
 	return built, nil
 }
 
@@ -274,7 +274,7 @@ func (statement *builder) build() Statement {
 // forTable builds a statement over a table, which counts the rows it returns.
 func (statement *builder) forTable(options Options) Statement {
 	built := statement.build()
-	built.CountsRows, built.Minimal = true, options.Minimal
+	built.CountsRows, built.Minimal, built.Single = true, options.Minimal, options.Single
 	return built
 }
 

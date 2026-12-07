@@ -83,6 +83,14 @@ func (database *Database) Run(ctx context.Context, caller tables.Caller, stateme
 		if body != nil {
 			result.Body = []byte(*body)
 		}
+		// Returning the error rolls the transaction back: a write that asked for one row and
+		// touched several changes nothing.
+		if statement.Single && result.Rows == 0 {
+			return tables.ErrNoRows
+		}
+		if statement.Single && result.Rows > 1 {
+			return tables.ErrMultipleRows
+		}
 		if statement.Count != nil {
 			total, err := count(ctx, transaction, *statement.Count)
 			if err != nil {

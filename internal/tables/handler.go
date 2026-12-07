@@ -1,6 +1,7 @@
 package tables
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -71,13 +72,19 @@ type route struct {
 	preferences   preferenceValues
 	// contentRange sends which rows the response holds, and how many there are when counted.
 	contentRange bool
+	// objects lets the client ask for a single row as an object.
+	objects bool
 }
 
 var (
-	readRoute   = route{successStatus: http.StatusOK, preferences: readPreferences, contentRange: true}
-	insertRoute = route{successStatus: http.StatusCreated, minimalStatus: http.StatusCreated, readsBody: true, preferences: writePreferences}
-	updateRoute = route{successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, readsBody: true, preferences: writePreferences}
-	deleteRoute = route{successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, preferences: writePreferences}
+	readRoute   = route{successStatus: http.StatusOK, preferences: readPreferences, contentRange: true, objects: true}
+	insertRoute = route{
+		successStatus: http.StatusCreated, minimalStatus: http.StatusCreated, readsBody: true, preferences: writePreferences, objects: true,
+	}
+	updateRoute = route{
+		successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, readsBody: true, preferences: writePreferences, objects: true,
+	}
+	deleteRoute = route{successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, preferences: writePreferences, objects: true}
 	callRoute   = route{successStatus: http.StatusOK, readsBody: true, preferences: callPreferences}
 )
 
@@ -138,7 +145,7 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		writeError(writer, http.StatusUnauthorized, "missing_identity", "requests must come through the gateway")
 		return
 	}
-	options, negotiated := negotiate(writer, request, kind.preferences)
+	options, negotiated := negotiate(writer, request, kind)
 	if !negotiated {
 		return
 	}
@@ -177,13 +184,24 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 	if kind.contentRange {
 		writer.Header().Set("Content-Range", contentRange(statement.Offset, result))
 	}
-	writer.Header().Set("Content-Type", "application/json")
+	body, contentType := result.Body, "application/json"
+	if statement.Single {
+		// Run made sure there is exactly one row: the array is [row].
+		body, contentType = singleRow(result.Body), ObjectMediaType
+	}
+	writer.Header().Set("Content-Type", contentType)
 	// Rows may hold user-written HTML; nosniff stops browsers from rendering the JSON as a page.
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
 	writer.WriteHeader(kind.successStatus)
-	if _, err := writer.Write(result.Body); err != nil { //nolint:gosec // JSON built by Postgres, served as application/json with nosniff
+	if _, err := writer.Write(body); err != nil { //nolint:gosec // JSON built by Postgres, served as application/json with nosniff
 		slog.WarnContext(request.Context(), "response not written", "error", err)
 	}
+}
+
+// singleRow takes the only element out of a JSON array of one row.
+func singleRow(array []byte) []byte {
+	trimmed := bytes.TrimSpace(array)
+	return bytes.TrimSpace(trimmed[1 : len(trimmed)-1])
 }
 
 // contentRange writes which rows a read returns, counted from 0, and how many pass its
@@ -273,6 +291,13 @@ func writeDatabaseError(writer http.ResponseWriter, request *http.Request, calle
 	}
 
 	switch {
+	case errors.Is(err, ErrNoRows):
+		writeResponse(writer, http.StatusNotFound, errorResponse{Error: "not_found", Reason: "no_rows", Message: "no row matches the request"})
+	case errors.Is(err, ErrMultipleRows):
+		writeResponse(writer, http.StatusNotAcceptable, errorResponse{
+			Error: "not_acceptable", Reason: "multiple_rows",
+			Message: "several rows match the request, and a single object was asked for: nothing was changed",
+		})
 	case errors.Is(err, ErrRaised) && databaseError != nil:
 		response.Error = statusErrorName(databaseError.Status)
 		writeResponse(writer, databaseError.Status, response)

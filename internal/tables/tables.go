@@ -20,6 +20,10 @@ var (
 	ErrTimeout          = errors.New("statement timeout")
 	// ErrRaised is an error a function raised with ERRCODE 'PTxyz' to answer HTTP status xyz.
 	ErrRaised = errors.New("raised by a function")
+	// ErrNoRows and ErrMultipleRows refuse a statement that asked for a single row; Run rolls
+	// it back.
+	ErrNoRows       = errors.New("no row matches")
+	ErrMultipleRows = errors.New("several rows match")
 )
 
 // Roles the gateway may assign. Each is a Postgres role the statement runs as.

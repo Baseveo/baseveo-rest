@@ -23,6 +23,7 @@ Chaque méthode sur une table répond un tableau JSON des lignes concernées. `P
 Les en-têtes que rest n'appliquerait pas sont refusés plutôt qu'ignorés :
 
 - `Accept` doit admettre `application/json` (`*/*` et `application/*` suffisent ; sans `Accept`, tout va) : sinon 406 `not_acceptable`.
+- `Accept: application/vnd.baseveo.object+json` demande exactement une ligne, renvoyée en objet avec ce type de contenu, sur une table (pas sur `/rpc`). Il faut le nommer : un joker donne le tableau habituel. Zéro ligne : 404 `not_found`, raison `no_rows` ; plusieurs : 406 `not_acceptable`, raison `multiple_rows`. Une écriture qui ne touche pas exactement une ligne est alors annulée : rien ne change. Avec `return=minimal`, il est refusé (`object_with_minimal_return`).
 - `Range` est refusé (400 `unsupported_header`) : la pagination passe par `limit` et `offset`.
 - `Prefer` n'accepte que ce que la requête applique ; toute autre préférence donne 400 `unsupported_preference` (les valeurs acceptées dans `expected`), et deux valeurs contraires 400 `conflicting_preferences` :
   - lecture : `count=exact` (lignes visibles qui passent les filtres, sans `limit` ni `offset`), `count=planned` (estimation du planificateur, sans lire la table) ou `count=estimated` (exact jusqu'à `MAX_ROWS`, estimé au-delà) ;
@@ -84,7 +85,8 @@ Format de la décision 0016 : `{"error", "message"}`, plus des champs facultatif
 `reason` précise le cas :
 
 - `not_found` : `unknown_table`, `unknown_function`, `unknown_route` ;
-- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference`, `conflicting_preferences`, `unsupported_header`, `select_with_minimal_return` ;
+- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference`, `conflicting_preferences`, `unsupported_header`, `select_with_minimal_return`, `object_with_minimal_return` ;
+- `not_found` et `not_acceptable` pour un objet unique : `no_rows`, `multiple_rows` ;
 - erreurs de Postgres : le nom de la condition Postgres, par exemple `unique_violation`, `foreign_key_violation`, `not_null_violation`, `check_violation`, `invalid_text_representation`, `insufficient_privilege` ou `raise_exception`.
 
 Erreurs de requête :

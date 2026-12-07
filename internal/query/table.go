@@ -38,6 +38,8 @@ type Statement struct {
 	Offset int
 	// Count, when set, counts the rows that pass the read's filters.
 	Count *Count
+	// Single statements must return exactly one row, or be rolled back.
+	Single bool
 }
 
 func (table Table) column(name string) (Column, bool) {

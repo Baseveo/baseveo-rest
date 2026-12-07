@@ -8,6 +8,9 @@ type Options struct {
 	Minimal bool
 	// Count asks a read for the number of rows that pass its filters.
 	Count CountMode
+	// Single asks for exactly one row, sent as an object. A statement that does not return
+	// exactly one row is rolled back.
+	Single bool
 }
 
 // CountMode is how a read counts the rows that pass its filters.

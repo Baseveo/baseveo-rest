@@ -47,7 +47,7 @@ func TestResponsesOtherThanJSONAreRefused(t *testing.T) {
 		accept string
 	}{
 		{name: "CSV", accept: "text/csv"},
-		{name: "a single object", accept: "application/vnd.pgrst.object+json"},
+		{name: "PostgREST's single object", accept: "application/vnd.pgrst.object+json"},
 		{name: "JSON ruled out", accept: "application/json;q=0, */*"},
 		{name: "everything ruled out", accept: "*/*;q=0"},
 	}
@@ -59,8 +59,8 @@ func TestResponsesOtherThanJSONAreRefused(t *testing.T) {
 
 			assert.Equal(t, http.StatusNotAcceptable, recorder.Code)
 			assert.JSONEq(t, `{"error":"not_acceptable","reason":"unsupported_media_type","parameter":"Accept",
-				"message":"responses are only JSON: send Accept: application/json, or no Accept header",
-				"expected":["application/json"]}`, recorder.Body.String())
+				"message":"responses are JSON: send Accept: application/json, or application/vnd.baseveo.object+json for a single row",
+				"expected":["application/json","application/vnd.baseveo.object+json"]}`, recorder.Body.String())
 			assert.Empty(t, database.ran)
 		})
 	}
