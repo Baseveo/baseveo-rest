@@ -40,6 +40,7 @@ Les estimations de `count=planned` et `count=estimated` tiennent compte des poli
 
 - `select=id,title` : colonnes renvoyées (toutes par défaut), aussi sur `POST`, `PATCH` et `DELETE`.
 - Filtres `colonne=opérateur.valeur`, combinés par ET : `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like` et `ilike` (`*` comme joker), `is` (`null`, `true`, `false`, `unknown`), `in.(a,b,"c,d")`. Préfixe `not.` pour la négation : `done=not.is.true`. Les valeurs sont converties dans le type de la colonne par Postgres.
+- `or=(age.lt.18,age.gt.65)` et `and=(…)`, imbriquables (`or=(status.eq.draft,and(status.eq.published,author_id.eq.7))`), avec `not.` devant (`not.or=(…)`) : chaque élément est un filtre `colonne.opérateur.valeur` ; des guillemets doubles protègent virgules et parenthèses d'une valeur (`title.eq."a, b"`). Plusieurs `or` se combinent par ET avec les autres filtres. Erreur de syntaxe : `malformed_logical_filter`, avec la position.
 - `order=colonne.desc.nullslast,autre` : tri.
 - `limit` et `offset` : pagination ; au plus `MAX_ROWS` lignes par lecture.
 
@@ -87,7 +88,7 @@ Format de la décision 0016 : `{"error", "message"}`, plus des champs facultatif
 `reason` précise le cas :
 
 - `not_found` : `unknown_table`, `unknown_function`, `unknown_route` ;
-- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference`, `conflicting_preferences`, `unsupported_header`, `select_with_minimal_return`, `object_with_minimal_return` ;
+- `invalid_query` : `unknown_column`, `unknown_operator`, `malformed_filter`, `invalid_is_value`, `malformed_list`, `unknown_order_modifier`, `invalid_integer`, `unexpected_parameter`, `missing_filter`, `invalid_body`, `empty_body`, `too_many_row_shapes`, `unknown_argument`, `no_matching_version`, `ambiguous_version`, `unsupported_preference`, `conflicting_preferences`, `unsupported_header`, `select_with_minimal_return`, `object_with_minimal_return`, `malformed_logical_filter` ;
 - `not_found` et `not_acceptable` pour un objet unique : `no_rows`, `multiple_rows` ;
 - erreurs de Postgres : le nom de la condition Postgres, par exemple `unique_violation`, `foreign_key_violation`, `not_null_violation`, `check_violation`, `invalid_text_representation`, `insufficient_privilege` ou `raise_exception`.
 

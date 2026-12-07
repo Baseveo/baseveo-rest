@@ -307,6 +307,16 @@ func (statement *builder) where(table Table, parameters url.Values, reserved []s
 		if slices.Contains(reserved, name) {
 			continue
 		}
+		if slices.Contains(logicalParameters, name) {
+			for _, value := range parameters[name] {
+				condition, err := statement.logical(table, name, value)
+				if err != nil {
+					return "", err
+				}
+				conditions = append(conditions, condition)
+			}
+			continue
+		}
 		column, found := table.column(name)
 		if !found {
 			return "", unknownColumn(table, fmt.Sprintf("unknown column %q", name), name, name, 0)
