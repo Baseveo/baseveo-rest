@@ -2,7 +2,7 @@
 
 REST API over the tables, views and functions of a Postgres schema. Each request runs with the caller's Postgres role, so row level security (RLS) policies apply.
 
-Part of Baseveo, an open source backend-as-a-service platform. Overview of the services: `baseveo-docs/architecture.md`. Design choices: `baseveo-docs/decisions/0004-rest-api.md`.
+Part of [Baseveo](https://github.com/Baseveo), an open source backend-as-a-service platform.
 
 ## API
 
@@ -18,7 +18,7 @@ The gateway publishes the service under `/rest/v1` and removes this prefix. It a
 | `GET /rpc/{function}?argument=value` | calls a function read-only | 200 |
 | `GET /` | OpenAPI 3.1 description of the schema, for the caller's role | 200 |
 
-Every method on a table answers with a JSON array of the rows involved. `PATCH` and `DELETE` require at least one filter. Design choices for this extended API: `baseveo-docs/decisions/0017-complete-rest-api.md` and `0021-advanced-rest-api.md`.
+Every method on a table answers with a JSON array of the rows involved. `PATCH` and `DELETE` require at least one filter.
 
 ### Headers
 
@@ -101,7 +101,7 @@ A `PTxyz` outside this range, or any other `ERRCODE` rest does not know, gives 5
 
 ### Errors
 
-Format of decision 0016: `{"error", "message"}`, plus optional fields that only appear when they have a value.
+Error format: `{"error", "message"}`, plus optional fields that only appear when they have a value.
 
 `error` is: `missing_identity` (401), `not_found` (404, unknown table, function or route), `method_not_allowed` (405, with the `Allow` header; also for a function that writes called with `GET`), `not_acceptable` (406, `Accept` without JSON, reason `unsupported_media_type`, or a schema that is not exposed, reason `unknown_schema`), `invalid_query` (400, invalid parameters, headers or body), `invalid_input` (400, refused by Postgres: type, NOT NULL, CHECK, `RAISE EXCEPTION`), `permission_denied` (403, privileges or RLS), `conflict` (409, unique or foreign key), `body_too_large` (413, over 1 MiB), `statement_timeout` (503), `internal_error` (500).
 
@@ -139,7 +139,7 @@ It only shows what the caller's role can use: a table if there is a privilege, e
 
 ## Making a table accessible
 
-At startup, the service creates the `anon`, `authenticated` and `service_role` roles, and the functions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` and `baseveo.app_metadata()` (the token's objects as `jsonb`, `{}` without a token), `baseveo.jwt()` (all the token's claims as `jsonb`, passed by the gateway in `X-Baseveo-Claims`), `baseveo.aal()` (`aal1` or `aal2`, `null` without a token) and `baseveo.is_anonymous()` (decision 0023). For example `USING (baseveo.aal() = 'aal2')` restricts a table to sessions verified by a second factor. A new table is only accessible to `service_role`; for the other roles, it must be granted and framed by policies:
+At startup, the service creates the `anon`, `authenticated` and `service_role` roles, and the functions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` and `baseveo.app_metadata()` (the token's objects as `jsonb`, `{}` without a token), `baseveo.jwt()` (all the token's claims as `jsonb`, passed by the gateway in `X-Baseveo-Claims`), `baseveo.aal()` (`aal1` or `aal2`, `null` without a token) and `baseveo.is_anonymous()`. For example `USING (baseveo.aal() = 'aal2')` restricts a table to sessions verified by a second factor. A new table is only accessible to `service_role`; for the other roles, it must be granted and framed by policies:
 
 ```sql
 CREATE TABLE todos (
@@ -215,4 +215,4 @@ docker stop baseveo-rest-test-db
 
 ## License
 
-Apache-2.0, see `LICENSE`. Contributions are signed off with `git commit -s` (DCO), see `baseveo-docs/CONTRIBUTING.md`.
+Apache-2.0, see `LICENSE`. Contributions are signed off with `git commit -s` (DCO), see [CONTRIBUTING.md](https://github.com/Baseveo/.github/blob/main/CONTRIBUTING.md).
