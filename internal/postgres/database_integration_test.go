@@ -48,6 +48,16 @@ CREATE POLICY own_todos ON integration.todos
 CREATE TABLE integration.tags (name text PRIMARY KEY);
 GRANT SELECT ON integration.tags TO anon;
 GRANT ALL ON integration.tags TO service_role;
+
+-- A second exposed schema, with a table of the same name as one of the first.
+DROP SCHEMA IF EXISTS integration_other CASCADE;
+CREATE SCHEMA integration_other;
+GRANT USAGE ON SCHEMA integration_other TO anon, authenticated, service_role;
+CREATE TABLE integration_other.todos (id int PRIMARY KEY, label text NOT NULL);
+INSERT INTO integration_other.todos VALUES (1, 'from the other schema');
+GRANT SELECT, INSERT ON integration_other.todos TO anon;
+CREATE FUNCTION integration_other.where_am_i() RETURNS text LANGUAGE sql AS $$ SELECT 'other' $$;
+GRANT EXECUTE ON FUNCTION integration_other.where_am_i TO anon;
 `
 
 type client struct {
@@ -72,7 +82,7 @@ func newClient(t *testing.T, extraFixtures ...string) client {
 		require.NoError(t, err)
 	}
 
-	router := tables.NewHandler(postgres.NewDatabase(pool, "integration", 2*time.Second), 100).Routes()
+	router := tables.NewHandler(postgres.NewDatabase(pool, 2*time.Second), []string{"integration", "integration_other"}, 100).Routes()
 	return client{t: t, router: router}
 }
 

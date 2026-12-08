@@ -90,11 +90,11 @@ type Caller struct {
 
 // Database looks tables up and runs statements as a caller.
 type Database interface {
-	// Table describes a table or view of the API schema, or returns ErrTableNotFound.
-	Table(ctx context.Context, name string) (query.Table, error)
-	// Functions describes every callable version of a function of the API schema, or returns
-	// ErrFunctionNotFound.
-	Functions(ctx context.Context, name string) ([]query.Function, error)
+	// Table describes a table or view of an exposed schema, or returns ErrTableNotFound.
+	Table(ctx context.Context, schema, name string) (query.Table, error)
+	// Functions describes every callable version of a function of an exposed schema, or
+	// returns ErrFunctionNotFound.
+	Functions(ctx context.Context, schema, name string) ([]query.Function, error)
 	// Run executes the statement as the caller's role and returns its JSON result.
 	Run(ctx context.Context, caller Caller, statement query.Statement) (Result, error)
 }

@@ -75,8 +75,8 @@ type functionRow struct {
 // Functions reads the versions of a function of the API schema from the catalog, on every
 // request like tables. Versions with an unnamed input are skipped, except a single one of a
 // type that takes the request body (query.UnnamedTypes).
-func (database *Database) Functions(ctx context.Context, name string) ([]query.Function, error) {
-	rows, err := database.pool.Query(ctx, functionsQuery, database.schema, name)
+func (database *Database) Functions(ctx context.Context, schema, name string) ([]query.Function, error) {
+	rows, err := database.pool.Query(ctx, functionsQuery, schema, name)
 	if err != nil {
 		return nil, fmt.Errorf("read functions: %w", err)
 	}
@@ -97,7 +97,7 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 			continue
 		}
 		versions = append(versions, query.Function{
-			Schema:      database.schema,
+			Schema:      schema,
 			Name:        name,
 			Arguments:   arguments,
 			ReturnsSet:  row.returnsSet,
@@ -108,7 +108,7 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 		})
 	}
 	if len(versions) == 0 {
-		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, name)
+		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, schema, name)
 	}
 	return versions, nil
 }

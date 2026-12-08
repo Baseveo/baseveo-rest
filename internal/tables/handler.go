@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/baseveo/baseveo-go/httperror"
+	"github.com/baseveo/baseveo-go/suggest"
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
 
@@ -29,12 +32,15 @@ const maximumRequestBodyBytes = 1 << 20
 // Handler serves the table API.
 type Handler struct {
 	database Database
-	maxRows  int
+	// schemas are those exposed; the first is served when a request names none.
+	schemas []string
+	maxRows int
 }
 
-// NewHandler returns the table API. Reads return at most maxRows rows.
-func NewHandler(database Database, maxRows int) *Handler {
-	return &Handler{database: database, maxRows: maxRows}
+// NewHandler returns the API over schemas, the first being the default. Reads return at most
+// maxRows rows.
+func NewHandler(database Database, schemas []string, maxRows int) *Handler {
+	return &Handler{database: database, schemas: schemas, maxRows: maxRows}
 }
 
 // Routes returns the API. Its routes have no /rest/v1 prefix: the gateway strips it before
@@ -53,18 +59,18 @@ func (handler *Handler) Routes() http.Handler {
 
 type statementBuilder func(table query.Table, parameters url.Values, body []byte, options query.Options) (query.Statement, error)
 
-// preparer looks up what a request targets and builds the statement to run.
-type preparer func(request *http.Request, body []byte, options query.Options) (query.Statement, error)
+// preparer looks up what a request targets in schema and builds the statement to run.
+type preparer func(request *http.Request, schema string, body []byte, options query.Options) (query.Statement, error)
 
 // onTable looks the table of the path up in the catalog, then builds the statement with build.
 func (handler *Handler) onTable(build statementBuilder) preparer {
-	return func(request *http.Request, body []byte, options query.Options) (query.Statement, error) {
-		table, err := handler.database.Table(request.Context(), request.PathValue("table"))
+	return func(request *http.Request, schema string, body []byte, options query.Options) (query.Statement, error) {
+		table, err := handler.database.Table(request.Context(), schema, request.PathValue("table"))
 		if err != nil {
 			return query.Statement{}, err
 		}
 		options.Related = func(name string) (query.Table, error) {
-			return handler.database.Table(request.Context(), name)
+			return handler.database.Table(request.Context(), schema, name)
 		}
 		return build(table, request.URL.Query(), body, options)
 	}
@@ -154,8 +160,8 @@ func (handler *Handler) callReadOnly(writer http.ResponseWriter, request *http.R
 }
 
 func (handler *Handler) onFunction(readOnly bool) preparer {
-	return func(request *http.Request, body []byte, options query.Options) (query.Statement, error) {
-		versions, err := handler.database.Functions(request.Context(), request.PathValue("function"))
+	return func(request *http.Request, schema string, body []byte, options query.Options) (query.Statement, error) {
+		versions, err := handler.database.Functions(request.Context(), schema, request.PathValue("function"))
 		if err != nil {
 			return query.Statement{}, err
 		}
@@ -176,6 +182,10 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 	if !negotiated {
 		return
 	}
+	schema, chosen := handler.chooseSchema(writer, request)
+	if !chosen {
+		return
+	}
 
 	var body []byte
 	if kind.readsBody {
@@ -192,7 +202,7 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		}
 	}
 
-	statement, err := prepare(request, body, options)
+	statement, err := prepare(request, schema, body, options)
 	if err != nil {
 		writePreparationError(writer, request, err)
 		return
@@ -381,4 +391,29 @@ func writeResponse(writer http.ResponseWriter, status int, response errorRespons
 	if err := json.NewEncoder(writer).Encode(response); err != nil {
 		slog.Warn("error response not written", "error", err)
 	}
+}
+
+// chooseSchema reads the schema a request names: Accept-Profile for reads, Content-Profile for
+// writes and calls, as PostgREST does. A request that names none gets the first exposed
+// schema. The response names the schema served in Content-Profile.
+func (handler *Handler) chooseSchema(writer http.ResponseWriter, request *http.Request) (string, bool) {
+	header := "Content-Profile"
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+		header = "Accept-Profile"
+	}
+	schema := request.Header.Get(header)
+	if schema == "" {
+		schema = handler.schemas[0]
+	}
+	if !slices.Contains(handler.schemas, schema) {
+		writeResponse(writer, http.StatusNotAcceptable, errorResponse{
+			Error: "not_acceptable", Reason: "unknown_schema", Parameter: header,
+			Message:    fmt.Sprintf("schema %q is not exposed", schema),
+			Expected:   handler.schemas,
+			Suggestion: suggest.Closest(schema, handler.schemas),
+		})
+		return "", false
+	}
+	writer.Header().Set("Content-Profile", schema)
+	return schema, true
 }

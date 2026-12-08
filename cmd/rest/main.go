@@ -67,7 +67,7 @@ func run() error {
 	// Health checks stay outside the guard: they carry no identity and reveal nothing.
 	router := http.NewServeMux()
 	router.Handle("GET /healthz", health.NewHandler("rest"))
-	api := tables.NewHandler(postgres.NewDatabase(pool, settings.Schema, settings.StatementTimeout), settings.MaxRows).Routes()
+	api := tables.NewHandler(postgres.NewDatabase(pool, settings.StatementTimeout), settings.Schemas, settings.MaxRows).Routes()
 	router.Handle("/", guard.Wrap(api))
 
 	address := ":" + settings.Port
@@ -79,7 +79,7 @@ func run() error {
 
 	serverErrors := make(chan error, 1)
 	go func() {
-		slog.Info("listening", "address", address, "schema", settings.Schema)
+		slog.Info("listening", "address", address, "schemas", settings.Schemas)
 		serverErrors <- server.ListenAndServe()
 	}()
 

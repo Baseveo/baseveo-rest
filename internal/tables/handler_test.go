@@ -31,9 +31,12 @@ type fakeDatabase struct {
 	runError   error
 	ran        []query.Statement
 	lastCaller tables.Caller
+	// schemas are those Table and Functions were asked about.
+	schemas []string
 }
 
-func (database *fakeDatabase) Table(_ context.Context, name string) (query.Table, error) {
+func (database *fakeDatabase) Table(_ context.Context, schema, name string) (query.Table, error) {
+	database.schemas = append(database.schemas, schema)
 	if name != "todos" {
 		return query.Table{}, &tables.NotFoundError{Kind: tables.ErrTableNotFound, Suggestion: suggest.Closest(name, []string{"todos"})}
 	}
@@ -45,7 +48,8 @@ var addTodo = query.Function{Schema: "public", Name: "add_todo", Arguments: []qu
 // openTodos returns rows, which a call reads like a table.
 var openTodos = query.Function{Schema: "public", Name: "open_todos", ReturnsSet: true, Columns: todos.Columns}
 
-func (database *fakeDatabase) Functions(_ context.Context, name string) ([]query.Function, error) {
+func (database *fakeDatabase) Functions(_ context.Context, schema, name string) ([]query.Function, error) {
+	database.schemas = append(database.schemas, schema)
 	switch name {
 	case "add_todo":
 		return []query.Function{addTodo}, nil
@@ -66,7 +70,7 @@ func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, state
 
 func serve(t *testing.T, database *fakeDatabase, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	router := tables.NewHandler(database, 100).Routes()
+	router := tables.NewHandler(database, []string{"public", "api"}, 100).Routes()
 	request := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
 	for name, value := range headers {
 		request.Header.Set(name, value)
@@ -341,4 +345,42 @@ func TestRefusesFunctionCallsWithoutAnIdentity(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 	assert.Empty(t, database.ran)
+}
+
+func TestTheSchemaComesFromTheProfileHeaderOfTheMethod(t *testing.T) {
+	tests := []struct {
+		name           string
+		method         string
+		target         string
+		headers        map[string]string
+		expectedSchema string
+	}{
+		{name: "default", method: http.MethodGet, target: "/todos", headers: map[string]string{}, expectedSchema: "public"},
+		{name: "read", method: http.MethodGet, target: "/todos", headers: map[string]string{"Accept-Profile": "api"}, expectedSchema: "api"},
+		{name: "write", method: http.MethodPost, target: "/todos", headers: map[string]string{"Content-Profile": "api"}, expectedSchema: "api"},
+		{name: "call", method: http.MethodPost, target: "/rpc/add_todo", headers: map[string]string{"Content-Profile": "api"}, expectedSchema: "api"},
+		{name: "write ignores Accept-Profile", method: http.MethodPost, target: "/todos", headers: map[string]string{"Accept-Profile": "api"}, expectedSchema: "public"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			database := &fakeDatabase{result: `[]`}
+			test.headers[tables.RoleHeader] = "anon"
+
+			recorder := serve(t, database, test.method, test.target, `{"title":"milk"}`, test.headers)
+
+			assert.Equal(t, []string{test.expectedSchema}, database.schemas)
+			assert.Equal(t, test.expectedSchema, recorder.Header().Get("Content-Profile"))
+		})
+	}
+}
+
+func TestASchemaThatIsNotExposedIsRefused(t *testing.T) {
+	database := &fakeDatabase{}
+
+	recorder := serve(t, database, http.MethodGet, "/todos", "", map[string]string{tables.RoleHeader: "anon", "Accept-Profile": "apj"})
+
+	assert.Equal(t, http.StatusNotAcceptable, recorder.Code)
+	assert.JSONEq(t, `{"error":"not_acceptable","reason":"unknown_schema","parameter":"Accept-Profile",
+		"message":"schema \"apj\" is not exposed","expected":["public","api"],"suggestion":"api"}`, recorder.Body.String())
+	assert.Empty(t, database.schemas)
 }

@@ -177,8 +177,8 @@ const functionNamesQuery = `
 
 // notFound reports a missing table or function with the closest existing name. Rest already
 // tells a missing name (404) from a forbidden one (403), so suggesting names reveals no more.
-func (database *Database) notFound(ctx context.Context, kind error, namesQuery, name string) error {
-	rows, err := database.pool.Query(ctx, namesQuery, database.schema)
+func (database *Database) notFound(ctx context.Context, kind error, namesQuery, schema, name string) error {
+	rows, err := database.pool.Query(ctx, namesQuery, schema)
 	if err != nil {
 		return fmt.Errorf("read names for a suggestion: %w", err)
 	}

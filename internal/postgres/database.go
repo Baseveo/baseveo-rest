@@ -18,21 +18,21 @@ import (
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
 
-// Database runs API statements against one schema.
+// Database describes the tables and functions of the schemas the handler exposes, and runs
+// API statements.
 type Database struct {
 	pool             *pgxpool.Pool
-	schema           string
 	statementTimeout time.Duration
 }
 
-// NewDatabase exposes the tables and views of schema. Each statement is cancelled after statementTimeout.
-func NewDatabase(pool *pgxpool.Pool, schema string, statementTimeout time.Duration) *Database {
-	return &Database{pool: pool, schema: schema, statementTimeout: statementTimeout}
+// NewDatabase returns a Database whose statements are cancelled after statementTimeout.
+func NewDatabase(pool *pgxpool.Pool, statementTimeout time.Duration) *Database {
+	return &Database{pool: pool, statementTimeout: statementTimeout}
 }
 
 // Table reads the columns of a table or view of the API schema from the catalog. It is read on
 // every request, so schema changes apply at once.
-func (database *Database) Table(ctx context.Context, name string) (query.Table, error) {
+func (database *Database) Table(ctx context.Context, schema, name string) (query.Table, error) {
 	rows, err := database.pool.Query(ctx, `
 		SELECT attribute.attname, format_type(attribute.atttypid, attribute.atttypmod)
 		FROM pg_catalog.pg_class AS relation
@@ -44,7 +44,7 @@ func (database *Database) Table(ctx context.Context, name string) (query.Table, 
 		  AND attribute.attnum > 0
 		  AND NOT attribute.attisdropped
 		ORDER BY attribute.attnum`,
-		database.schema, name,
+		schema, name,
 	)
 	if err != nil {
 		return query.Table{}, fmt.Errorf("read table columns: %w", err)
@@ -58,9 +58,9 @@ func (database *Database) Table(ctx context.Context, name string) (query.Table, 
 		return query.Table{}, fmt.Errorf("read table columns: %w", err)
 	}
 	if len(columns) == 0 {
-		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, name)
+		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, schema, name)
 	}
-	table := query.Table{Schema: database.schema, Name: name, Columns: columns}
+	table := query.Table{Schema: schema, Name: name, Columns: columns}
 	if err := database.readKeys(ctx, &table); err != nil {
 		return query.Table{}, err
 	}
@@ -105,7 +105,7 @@ const foreignKeysQuery = `
 
 // readKeys reads the primary, unique and foreign keys of a table, for upserts and relations.
 func (database *Database) readKeys(ctx context.Context, table *query.Table) error {
-	rows, err := database.pool.Query(ctx, keysQuery, database.schema, table.Name)
+	rows, err := database.pool.Query(ctx, keysQuery, table.Schema, table.Name)
 	if err != nil {
 		return fmt.Errorf("read keys: %w", err)
 	}
@@ -128,7 +128,7 @@ func (database *Database) readKeys(ctx context.Context, table *query.Table) erro
 		table.UniqueKeys = append(table.UniqueKeys, found.columns)
 	}
 
-	rows, err = database.pool.Query(ctx, foreignKeysQuery, database.schema, table.Name)
+	rows, err = database.pool.Query(ctx, foreignKeysQuery, table.Schema, table.Name)
 	if err != nil {
 		return fmt.Errorf("read foreign keys: %w", err)
 	}

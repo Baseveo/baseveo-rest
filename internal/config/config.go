@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/baseveo/baseveo-go/gatewayauth"
@@ -19,8 +20,9 @@ type Config struct {
 	Port        string
 	DatabaseURL string
 	// GatewaySecret is what the gateway sends to show that a request comes from it.
-	GatewaySecret    string
-	Schema           string
+	GatewaySecret string
+	// Schemas are those the API exposes; the first is served when a request names none.
+	Schemas          []string
 	MaxRows          int
 	StatementTimeout time.Duration
 }
@@ -33,7 +35,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		Port:          valueOr(lookup, "PORT", "8002"),
 		DatabaseURL:   valueOr(lookup, "DATABASE_URL", ""),
 		GatewaySecret: valueOr(lookup, "GATEWAY_SECRET", ""),
-		Schema:        valueOr(lookup, "DB_SCHEMA", "public"),
 	}
 	if settings.DatabaseURL == "" {
 		problems = append(problems, errors.New("DATABASE_URL is required"))
@@ -41,9 +42,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if len(settings.GatewaySecret) < gatewayauth.MinimumSecretBytes {
 		problems = append(problems, fmt.Errorf("GATEWAY_SECRET must be at least %d bytes", gatewayauth.MinimumSecretBytes))
 	}
-	if slices.Contains(internalSchemas, settings.Schema) {
-		problems = append(problems, fmt.Errorf("DB_SCHEMA must not be the internal schema %q", settings.Schema))
+	schemas, err := exposedSchemas(lookup)
+	if err != nil {
+		problems = append(problems, err)
 	}
+	settings.Schemas = schemas
 
 	maxRows, err := strconv.Atoi(valueOr(lookup, "MAX_ROWS", "1000"))
 	if err != nil || maxRows <= 0 {
@@ -61,6 +64,33 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.Join(problems...)
 	}
 	return settings, nil
+}
+
+// exposedSchemas reads DB_SCHEMAS, a comma-separated list, or DB_SCHEMA, a single schema kept
+// for existing configurations. Giving both would leave one of them silently ignored.
+func exposedSchemas(lookup func(string) (string, bool)) ([]string, error) {
+	list := valueOr(lookup, "DB_SCHEMAS", "")
+	single := valueOr(lookup, "DB_SCHEMA", "")
+	if list != "" && single != "" {
+		return nil, errors.New("set DB_SCHEMAS or DB_SCHEMA, not both")
+	}
+	if list == "" {
+		list = valueOr(lookup, "DB_SCHEMA", "public")
+	}
+	var schemas []string
+	for schema := range strings.SplitSeq(list, ",") {
+		schema = strings.TrimSpace(schema)
+		switch {
+		case schema == "":
+			return nil, errors.New("DB_SCHEMAS must not hold an empty name")
+		case slices.Contains(internalSchemas, schema):
+			return nil, fmt.Errorf("DB_SCHEMAS must not hold the internal schema %q", schema)
+		case slices.Contains(schemas, schema):
+			return nil, fmt.Errorf("DB_SCHEMAS names %q twice", schema)
+		}
+		schemas = append(schemas, schema)
+	}
+	return schemas, nil
 }
 
 func valueOr(lookup func(string) (string, bool), name, fallback string) string {
