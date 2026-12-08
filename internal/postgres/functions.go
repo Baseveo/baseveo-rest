@@ -15,9 +15,11 @@ import (
 // functions that only make sense inside Postgres (triggers, internal types) and VARIADIC "any",
 // which no JSON value can fill, are left out. Alongside the input types, it reads the types of
 // every argument, OUT and TABLE columns included, and the attributes of a composite return
-// type: the columns of the rows the function returns.
+// type: the columns of the rows the function returns. Without $2 it lists every function of the
+// schema; with $3 only those that role may execute.
 const functionsQuery = `
-SELECT function.proretset,
+SELECT function.proname::text,
+       function.proretset,
        function.prorettype = 'pg_catalog.void'::regtype::oid,
        function.prorettype = 'pg_catalog.record'::regtype::oid,
        function.provariadic <> 0,
@@ -50,13 +52,15 @@ FROM pg_catalog.pg_proc AS function
 JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = function.pronamespace
 JOIN pg_catalog.pg_type AS return_type ON return_type.oid = function.prorettype
 WHERE namespace.nspname = $1
-  AND function.proname = $2
+  AND ($2::text IS NULL OR function.proname = $2)
+  AND ($3::text IS NULL OR (has_function_privilege($3, function.oid, 'EXECUTE') AND has_schema_privilege($3, namespace.oid, 'USAGE')))
   AND function.prokind = 'f'
   AND function.provariadic <> 'pg_catalog."any"'::regtype::oid
   AND function.prorettype NOT IN ('pg_catalog.trigger'::regtype::oid, 'pg_catalog.event_trigger'::regtype::oid, 'pg_catalog.internal'::regtype::oid)
   AND NOT 'pg_catalog.internal'::regtype::oid = ANY(function.proargtypes::oid[])`
 
 type functionRow struct {
+	name          string
 	returnsSet    bool
 	returnsVoid   bool
 	returnsRecord bool
@@ -76,13 +80,26 @@ type functionRow struct {
 // request like tables. Versions with an unnamed input are skipped, except a single one of a
 // type that takes the request body (query.UnnamedTypes).
 func (database *Database) Functions(ctx context.Context, schema, name string) ([]query.Function, error) {
-	rows, err := database.pool.Query(ctx, functionsQuery, schema, name)
+	versions, err := database.functionVersions(ctx, schema, &name, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(versions) == 0 {
+		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, schema, name)
+	}
+	return versions, nil
+}
+
+// functionVersions reads the callable versions of the function name, or of every function when
+// name is nil, keeping only those role may execute when role is not nil.
+func (database *Database) functionVersions(ctx context.Context, schema string, name, role *string) ([]query.Function, error) {
+	rows, err := database.pool.Query(ctx, functionsQuery, schema, name, role)
 	if err != nil {
 		return nil, fmt.Errorf("read functions: %w", err)
 	}
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (functionRow, error) {
 		var function functionRow
-		err := row.Scan(&function.returnsSet, &function.returnsVoid, &function.returnsRecord, &function.variadic, &function.names, &function.modes,
+		err := row.Scan(&function.name, &function.returnsSet, &function.returnsVoid, &function.returnsRecord, &function.variadic, &function.names, &function.modes,
 			&function.types, &function.allTypes, &function.attributes, &function.attributeTypes, &function.defaultsCount)
 		return function, err
 	})
@@ -98,7 +115,7 @@ func (database *Database) Functions(ctx context.Context, schema, name string) ([
 		}
 		versions = append(versions, query.Function{
 			Schema:      schema,
-			Name:        name,
+			Name:        row.name,
 			Arguments:   arguments,
 			ReturnsSet:  row.returnsSet,
 			ReturnsVoid: row.returnsVoid,
@@ -106,9 +123,6 @@ func (database *Database) Functions(ctx context.Context, schema, name string) ([
 			Variadic:    row.variadic,
 			Unnamed:     unnamed,
 		})
-	}
-	if len(versions) == 0 {
-		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, schema, name)
 	}
 	return versions, nil
 }

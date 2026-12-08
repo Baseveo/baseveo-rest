@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/baseveo/baseveo-go/suggest"
+	"github.com/baseveo/baseveo-rest/internal/openapi"
 	"github.com/baseveo/baseveo-rest/internal/query"
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
@@ -57,6 +58,15 @@ func (database *fakeDatabase) Functions(_ context.Context, schema, name string) 
 		return []query.Function{openTodos}, nil
 	}
 	return nil, &tables.NotFoundError{Kind: tables.ErrFunctionNotFound, Suggestion: suggest.Closest(name, []string{"add_todo", "open_todos"})}
+}
+
+func (database *fakeDatabase) Describe(_ context.Context, role, schema string) (openapi.Catalog, error) {
+	database.schemas = append(database.schemas, schema)
+	database.lastCaller = tables.Caller{Role: role}
+	return openapi.Catalog{
+		Schema: schema,
+		Tables: []openapi.Table{{Name: "todos", Columns: []openapi.Column{{Name: "id", Type: "bigint", HasDefault: true}}, PrimaryKey: []string{"id"}, Select: true}},
+	}, nil
 }
 
 func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, statement query.Statement) (tables.Result, error) {
@@ -382,5 +392,26 @@ func TestASchemaThatIsNotExposedIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusNotAcceptable, recorder.Code)
 	assert.JSONEq(t, `{"error":"not_acceptable","reason":"unknown_schema","parameter":"Accept-Profile",
 		"message":"schema \"apj\" is not exposed","expected":["public","api"],"suggestion":"api"}`, recorder.Body.String())
+	assert.Empty(t, database.schemas)
+}
+
+func TestTheRootDescribesTheSchemaForTheCallersRole(t *testing.T) {
+	database := &fakeDatabase{}
+
+	recorder := serve(t, database, http.MethodGet, "/", "", map[string]string{tables.RoleHeader: "anon", "Accept-Profile": "api"})
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "application/openapi+json", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, []string{"api"}, database.schemas)
+	assert.Equal(t, "anon", database.lastCaller.Role)
+	assert.Contains(t, recorder.Body.String(), `"/todos":{"get"`)
+}
+
+func TestTheRootNeedsAnIdentity(t *testing.T) {
+	database := &fakeDatabase{}
+
+	recorder := serve(t, database, http.MethodGet, "/", "", nil)
+
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 	assert.Empty(t, database.schemas)
 }

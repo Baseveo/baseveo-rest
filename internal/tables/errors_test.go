@@ -168,9 +168,9 @@ func TestUnknownRoutesAndMethodsAnswerInJSON(t *testing.T) {
 		{
 			name:           "unknown route",
 			method:         http.MethodGet,
-			target:         "/",
+			target:         "/rpc/add_todo/extra",
 			expectedStatus: http.StatusNotFound,
-			expectedBody:   `{"error":"not_found","reason":"unknown_route","message":"no route GET /"}`,
+			expectedBody:   `{"error":"not_found","reason":"unknown_route","message":"no route GET /rpc/add_todo/extra"}`,
 		},
 		{
 			name:           "method not accepted",

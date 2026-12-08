@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/baseveo/baseveo-rest/internal/openapi"
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
 
@@ -95,6 +96,8 @@ type Database interface {
 	// Functions describes every callable version of a function of an exposed schema, or
 	// returns ErrFunctionNotFound.
 	Functions(ctx context.Context, schema, name string) ([]query.Function, error)
+	// Describe lists what role may use in schema, for the OpenAPI document.
+	Describe(ctx context.Context, role, schema string) (openapi.Catalog, error)
 	// Run executes the statement as the caller's role and returns its JSON result.
 	Run(ctx context.Context, caller Caller, statement query.Statement) (Result, error)
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/baseveo/baseveo-go/httperror"
 	"github.com/baseveo/baseveo-go/suggest"
+	"github.com/baseveo/baseveo-rest/internal/openapi"
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
 
@@ -47,6 +48,7 @@ func NewHandler(database Database, schemas []string, maxRows int) *Handler {
 // forwarding. A request no route serves gets a JSON error, like every other error of the API.
 func (handler *Handler) Routes() http.Handler {
 	router := http.NewServeMux()
+	router.HandleFunc("GET /{$}", handler.describe)
 	router.HandleFunc("GET /{table}", handler.read)
 	router.HandleFunc("POST /{table}", handler.insert)
 	router.HandleFunc("PATCH /{table}", handler.update)
@@ -416,4 +418,34 @@ func (handler *Handler) chooseSchema(writer http.ResponseWriter, request *http.R
 	}
 	writer.Header().Set("Content-Profile", schema)
 	return schema, true
+}
+
+// describe answers the OpenAPI document of the schema named by Accept-Profile, limited to what
+// the caller's role may use.
+func (handler *Handler) describe(writer http.ResponseWriter, request *http.Request) {
+	caller, identified := callerFrom(request)
+	if !identified {
+		writeError(writer, http.StatusUnauthorized, "missing_identity", "requests must come through the gateway")
+		return
+	}
+	schema, chosen := handler.chooseSchema(writer, request)
+	if !chosen {
+		return
+	}
+	catalog, err := handler.database.Describe(request.Context(), caller.Role, schema)
+	if err != nil {
+		writeInternalError(writer, request, err)
+		return
+	}
+	document, err := json.Marshal(openapi.Document(catalog))
+	if err != nil {
+		writeInternalError(writer, request, fmt.Errorf("encode the OpenAPI document: %w", err))
+		return
+	}
+	writer.Header().Set("Content-Type", openapi.MediaType)
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	writer.WriteHeader(http.StatusOK)
+	if _, err := writer.Write(document); err != nil {
+		slog.WarnContext(request.Context(), "response not written", "error", err)
+	}
 }
