@@ -9,7 +9,7 @@ import (
 	"github.com/baseveo/baseveo-rest/internal/query"
 )
 
-var filterOperators = []string{"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"}
+var filterOperators = []string{"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "match", "imatch", "is", "isdistinct", "in", "cs", "cd", "ov", "sl", "sr", "nxl", "nxr", "adj", "fts", "plfts", "phfts", "wfts"}
 
 func TestReadErrorsSayWhereTheQueryIsWrongAndWhatWouldFit(t *testing.T) {
 	tests := []struct {

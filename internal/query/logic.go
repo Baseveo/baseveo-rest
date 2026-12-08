@@ -2,7 +2,6 @@ package query
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -92,16 +91,15 @@ func (parser *logicalParser) item() (string, error) {
 	if !found || name == "" || strings.ContainsAny(name, ",()") {
 		return "", parser.fail("a filter must look like column.operator.value", nil)
 	}
-	column, known := parser.table.column(name)
-	if !known {
-		return "", unknownColumn(parser.table, fmt.Sprintf("unknown column %q in %s", name, parser.parameter), parser.parameter, name,
-			positionAfter(parser.text[:columnStart]))
+	target, resolveErr := resolveTarget(parser.table, parser.qualifier, name, parser.parameter)
+	if resolveErr != nil {
+		return "", placeTargetError(resolveErr, positionAfter(parser.text[:columnStart]), parser.parameter)
 	}
 	parser.index += len(name) + 1
 	expressionStart := parser.index
 	expression := parser.expression()
 
-	condition, err := parser.statement.condition(parser.qualifier, column, unquoteValue(expression))
+	condition, err := parser.statement.condition(target, unquoteValue(expression))
 	var queryError *Error
 	if errors.As(err, &queryError) {
 		queryError.Parameter = parser.parameter
@@ -121,11 +119,11 @@ func (parser *logicalParser) expression() string {
 		case character == '"':
 			quoted = !quoted
 		case quoted:
-		case character == '(':
+		case character == '(' || character == '{':
 			depth++
 		case character == ')' && depth == 0, character == ',' && depth == 0:
 			return parser.text[start:parser.index]
-		case character == ')':
+		case character == ')' || character == '}':
 			depth--
 		}
 	}

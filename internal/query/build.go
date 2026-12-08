@@ -15,28 +15,7 @@ import (
 	"github.com/baseveo/baseveo-go/suggest"
 )
 
-var comparisonOperators = map[string]string{
-	"eq":  "=",
-	"neq": "<>",
-	"gt":  ">",
-	"gte": ">=",
-	"lt":  "<",
-	"lte": "<=",
-}
-
-// filterOperators lists the operators in the order error messages present them.
-var filterOperators = []string{"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"}
-
 var orderModifiers = []string{"asc", "desc", "nullsfirst", "nullslast"}
-
-var isKeywords = []string{"null", "true", "false", "unknown"}
-
-var isValues = map[string]string{
-	"null":    "NULL",
-	"true":    "TRUE",
-	"false":   "FALSE",
-	"unknown": "UNKNOWN",
-}
 
 // BuildRead builds a SELECT. Without a limit, or with a larger one, at most maxRows rows are returned.
 func BuildRead(table Table, parameters url.Values, maxRows int, options Options) (Statement, error) {
@@ -322,10 +301,12 @@ func returnedColumns(current level) (string, error) {
 		if item.name == "*" {
 			return "*", nil
 		}
-		if _, found := current.table.column(item.name); !found {
-			return "", unknownColumn(current.table, fmt.Sprintf("unknown column %q in select", item.name), "select", item.name, item.position)
+		// A JSON path or a cast is applied when the response is built: RETURNING gives its column.
+		name := baseColumn(item.name)
+		if _, found := current.table.column(name); !found {
+			return "", unknownColumn(current.table, fmt.Sprintf("unknown column %q in select", name), "select", name, item.position)
 		}
-		names = append(names, item.name)
+		names = append(names, name)
 	}
 	for _, relation := range current.embeds {
 		link := relation.relation
@@ -444,12 +425,12 @@ func (statement *builder) conditions(table Table, qualifier string, parameters u
 			}
 			continue
 		}
-		column, found := table.column(name)
-		if !found {
-			return nil, unknownColumn(table, fmt.Sprintf("unknown column %q", name), name, name, 0)
+		target, err := resolveTarget(table, qualifier, name, name)
+		if err != nil {
+			return nil, err
 		}
 		for _, expression := range parameters[name] {
-			condition, err := statement.condition(qualifier, column, expression)
+			condition, err := statement.condition(target, expression)
 			if err != nil {
 				return nil, err
 			}
@@ -465,70 +446,6 @@ func columnReference(qualifier, name string) string {
 		return quoteIdentifier(name)
 	}
 	return qualifier + "." + quoteIdentifier(name)
-}
-
-// condition turns one filter value, such as "not.in.(1,2)", into SQL. Errors point at the
-// character of the value where reading failed.
-func (statement *builder) condition(qualifier string, column Column, original string) (string, error) {
-	expression, negated := strings.CutPrefix(original, "not.")
-	operatorPosition := positionAfter(original[:len(original)-len(expression)])
-	operator, value, found := strings.Cut(expression, ".")
-	if !found {
-		return "", &Error{
-			Reason:    ReasonMalformedFilter,
-			Message:   fmt.Sprintf("filter on %q must look like operator.value, for example eq.42", column.Name),
-			Parameter: column.Name,
-			Position:  operatorPosition,
-			Expected:  filterOperators,
-		}
-	}
-	valuePosition := operatorPosition + utf8.RuneCountInString(operator) + 1
-
-	name := columnReference(qualifier, column.Name)
-	var condition string
-	switch operator {
-	case "eq", "neq", "gt", "gte", "lt", "lte":
-		// The value is sent as text and cast to the column type, so Postgres parses it the way
-		// it parses any literal of that type, and rejects it if it does not fit.
-		condition = fmt.Sprintf("%s %s CAST(%s::text AS %s)", name, comparisonOperators[operator], statement.bind(value), column.Type)
-	case "like", "ilike":
-		condition = fmt.Sprintf("%s::text %s %s::text", name, strings.ToUpper(operator), statement.bind(strings.ReplaceAll(value, "*", "%")))
-	case "is":
-		keyword, known := isValues[value]
-		if !known {
-			return "", &Error{
-				Reason:     ReasonInvalidIsValue,
-				Message:    "is accepts null, true, false or unknown",
-				Parameter:  column.Name,
-				Position:   valuePosition,
-				Expected:   isKeywords,
-				Suggestion: suggest.Closest(value, isKeywords),
-			}
-		}
-		condition = fmt.Sprintf("%s IS %s", name, keyword)
-	case "in":
-		values, err := parseList(value)
-		if err != nil {
-			err.Parameter = column.Name
-			err.Position += valuePosition - 1
-			return "", err
-		}
-		condition = fmt.Sprintf("%s = ANY(CAST(%s::text[] AS %s[]))", name, statement.bind(values), column.Type)
-	default:
-		return "", &Error{
-			Reason:     ReasonUnknownOperator,
-			Message:    fmt.Sprintf("unknown operator %q", operator),
-			Parameter:  column.Name,
-			Position:   operatorPosition,
-			Expected:   filterOperators,
-			Suggestion: suggest.Closest(operator, filterOperators),
-		}
-	}
-
-	if negated {
-		condition = "NOT (" + condition + ")"
-	}
-	return condition, nil
 }
 
 func rejectUnexpected(parameters url.Values, allowed []string, allowFilters bool) error {
@@ -566,11 +483,11 @@ func orderBy(table Table, qualifier, value string) (string, error) {
 		// partOffset is the byte offset, within value, of the part being read.
 		partOffset := offset + strings.Index(item, trimmed)
 		parts := strings.Split(trimmed, ".")
-		column, found := table.column(parts[0])
-		if !found {
-			return "", unknownColumn(table, fmt.Sprintf("unknown column %q in order", parts[0]), "order", parts[0], positionAfter(value[:partOffset]))
+		ordered, err := resolveTarget(table, qualifier, parts[0], "order")
+		if err != nil {
+			return "", placeTargetError(err, positionAfter(value[:partOffset]), "order")
 		}
-		clause := columnReference(qualifier, column.Name)
+		clause := ordered.sql
 		previous := parts[0]
 		for _, modifier := range parts[1:] {
 			partOffset += len(previous) + 1

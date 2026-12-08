@@ -27,6 +27,8 @@ const (
 	ReasonSelectWithMinimal      = "select_with_minimal_return"
 	ReasonMalformedLogicalFilter = "malformed_logical_filter"
 	ReasonMalformedSelect        = "malformed_select"
+	ReasonMalformedJSONPath      = "malformed_json_path"
+	ReasonUnknownQuantifier      = "unknown_quantifier"
 	ReasonUnknownRelationship    = "unknown_relationship"
 	ReasonAmbiguousRelationship  = "ambiguous_relationship"
 	ReasonTooManyRelationships   = "too_many_relationships"

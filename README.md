@@ -102,7 +102,7 @@ Erreurs de requête :
 
 ```json
 {"error": "invalid_query", "reason": "unknown_operator", "message": "invalid query: unknown operator \"eqq\"",
- "parameter": "id", "position": 5, "expected": ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"], "suggestion": "eq"}
+ "parameter": "id", "position": 5, "expected": ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "match", "imatch", "is", "isdistinct", "in", "cs", "cd", "ov", "sl", "sr", "nxl", "nxr", "adj", "fts", "plfts", "phfts", "wfts"], "suggestion": "eq"}
 ```
 
 Erreurs de Postgres : `code` (SQLSTATE), `hint`, `table`, `column`, `constraint` et `columns` (colonnes de la contrainte ou de l'index unique, lues dans le catalogue). `detail` cite souvent des valeurs de lignes (`Key (email)=(…) already exists`), y compris de lignes que la RLS cache : il n'est renvoyé qu'à `service_role`, et pour toute erreur levée par `RAISE EXCEPTION` sans `ERRCODE` (SQLSTATE `P0001`), dont l'auteur de la fonction écrit le `DETAIL` et le `HINT` pour l'appelant :

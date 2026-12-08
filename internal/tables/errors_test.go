@@ -23,7 +23,7 @@ func TestInvalidQueriesSayWhereAndWhatWouldFit(t *testing.T) {
 		"message": "invalid query: unknown operator \"eqq\"",
 		"parameter": "id",
 		"position": 5,
-		"expected": ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"],
+		"expected": ["eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "match", "imatch", "is", "isdistinct", "in", "cs", "cd", "ov", "sl", "sr", "nxl", "nxr", "adj", "fts", "plfts", "phfts", "wfts"],
 		"suggestion": "eq"
 	}`, recorder.Body.String())
 }

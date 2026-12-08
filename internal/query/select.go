@@ -2,7 +2,9 @@ package query
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // selectItem is one entry of a select list: a column, every column (*), or an embedded
@@ -76,7 +78,15 @@ func (parser *selectParser) list() ([]selectItem, error) {
 // with the position where it starts.
 func (parser *selectParser) token() (string, int) {
 	start := parser.index
-	for parser.index < len(parser.text) && !strings.ContainsRune(",():!", rune(parser.text[parser.index])) {
+	for parser.index < len(parser.text) {
+		if strings.HasPrefix(parser.text[parser.index:], "::") {
+			// A cast, such as age::int, belongs to the name; a single colon ends an alias.
+			parser.index += 2
+			continue
+		}
+		if strings.ContainsRune(",():!", rune(parser.text[parser.index])) {
+			break
+		}
 		parser.index++
 	}
 	raw := parser.text[start:parser.index]
@@ -152,15 +162,54 @@ func columnsOf(table Table, qualifier string, items []selectItem) ([]string, err
 			}
 			continue
 		}
-		column, found := table.column(item.name)
-		if !found {
-			return nil, unknownColumn(table, fmt.Sprintf("unknown column %q in select", item.name), "select", item.name, item.position)
-		}
-		expression := columnReference(qualifier, column.Name)
-		if item.alias != "" {
-			expression += " AS " + quoteIdentifier(item.alias)
+		expression, err := selectExpression(table, qualifier, item)
+		if err != nil {
+			return nil, err
 		}
 		columns = append(columns, expression)
 	}
 	return columns, nil
+}
+
+// castType accepts type names such as int, double precision or text[]: words of letters,
+// digits and underscores, so that the name can go into the SQL as it is.
+var castType = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*( [A-Za-z_][A-Za-z0-9_]*)*(\[\])?$`)
+
+// selectExpression writes one column of a select list: a column, a JSON path in one, either
+// optionally cast (data->>age::int), under its alias or, for a path, its last key.
+func selectExpression(table Table, qualifier string, item selectItem) (string, error) {
+	name, typeName, cast := strings.Cut(item.name, "::")
+	selected, err := resolveTarget(table, qualifier, name, "select")
+	if err != nil {
+		return "", placeTargetError(err, item.position, "select")
+	}
+	expression := selected.sql
+	if cast {
+		if !castType.MatchString(typeName) {
+			return "", &Error{
+				Reason: ReasonMalformedSelect, Parameter: "select",
+				Position: item.position + utf8.RuneCountInString(name) + 2,
+				Message:  fmt.Sprintf("%q is not a type name: write column::type, such as age::int or tags::text[]", typeName),
+			}
+		}
+		expression = "CAST(" + expression + " AS " + typeName + ")"
+	}
+	outputName := item.alias
+	if outputName == "" && name != selected.last {
+		outputName = selected.last
+	}
+	if outputName == "" && cast {
+		outputName = name
+	}
+	if outputName != "" {
+		expression += " AS " + quoteIdentifier(outputName)
+	}
+	return expression, nil
+}
+
+// baseColumn is the column an item reads, without its JSON path or cast.
+func baseColumn(name string) string {
+	name, _, _ = strings.Cut(name, "::")
+	name, _, _ = strings.Cut(name, "->")
+	return name
 }

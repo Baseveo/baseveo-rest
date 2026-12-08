@@ -78,6 +78,7 @@ func (database *Database) translate(ctx context.Context, err error) error {
 		code == "23502", // not null violation
 		code == "23514", // check violation
 		code == "42883", // operator does not exist, such as like on a type without text cast
+		code == "42704", // unknown object named by the caller, such as a text search configuration or a cast type
 		code == "428C9", // value given for a GENERATED ALWAYS column
 		code == "21000", // cardinality violation, such as an upsert naming the same key twice
 		code == "42P10", // on_conflict columns that match no unique constraint

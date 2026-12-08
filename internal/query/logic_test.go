@@ -72,7 +72,7 @@ func TestLogicalFilterErrorsPointIntoTheParameter(t *testing.T) {
 			name: "unknown operator", rawQuery: "or=(id.eq.1,id.zz.2)",
 			expected: query.Error{
 				Reason: query.ReasonUnknownOperator, Message: `unknown operator "zz"`, Parameter: "or", Position: 13,
-				Expected: []string{"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is", "in"},
+				Expected: []string{"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "match", "imatch", "is", "isdistinct", "in", "cs", "cd", "ov", "sl", "sr", "nxl", "nxr", "adj", "fts", "plfts", "phfts", "wfts"},
 			},
 		},
 		{
