@@ -29,6 +29,8 @@ const (
 	ReasonMalformedSelect        = "malformed_select"
 	ReasonMalformedJSONPath      = "malformed_json_path"
 	ReasonUnknownQuantifier      = "unknown_quantifier"
+	ReasonBodyRequired           = "body_required"
+	ReasonNotRowsResult          = "not_rows_result"
 	ReasonUnknownRelationship    = "unknown_relationship"
 	ReasonAmbiguousRelationship  = "ambiguous_relationship"
 	ReasonTooManyRelationships   = "too_many_relationships"

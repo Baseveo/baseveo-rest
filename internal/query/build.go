@@ -20,6 +20,7 @@ var orderModifiers = []string{"asc", "desc", "nullsfirst", "nullslast"}
 // BuildRead builds a SELECT. Without a limit, or with a larger one, at most maxRows rows are returned.
 func BuildRead(table Table, parameters url.Values, maxRows int, options Options) (Statement, error) {
 	statement := &builder{}
+	from := table.fromClause(statement)
 
 	items, err := selectItems(parameters.Get("select"))
 	if err != nil {
@@ -50,16 +51,17 @@ func BuildRead(table Table, parameters url.Values, maxRows int, options Options)
 		return Statement{}, err
 	}
 
-	source := " FROM " + table.identifier() + where
+	source := " FROM " + from + where
 	var count *Count
 	if options.Count != CountNone {
 		// Built again on its own, so that it binds only the values of the filters.
 		counting := &builder{}
+		countFrom := table.fromClause(counting)
 		countWhere, err := counting.readWhere(current)
 		if err != nil {
 			return Statement{}, err
 		}
-		count = &Count{Mode: options.Count, Source: " FROM " + table.identifier() + countWhere, Arguments: counting.arguments, ExactUpTo: maxRows}
+		count = &Count{Mode: options.Count, Source: " FROM " + countFrom + countWhere, Arguments: counting.arguments, ExactUpTo: maxRows}
 	}
 	statement.sql = fmt.Sprintf(
 		"SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT %s%s%s LIMIT %s OFFSET %s) AS selected",

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,11 +11,15 @@ import (
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
 
-// functionsQuery lists the plain functions of a name in a schema. Procedures, aggregates and
-// functions that only make sense inside Postgres (triggers, internal types) are left out.
+// functionsQuery lists the plain functions of a name in a schema. Procedures, aggregates,
+// functions that only make sense inside Postgres (triggers, internal types) and VARIADIC "any",
+// which no JSON value can fill, are left out. Alongside the input types, it reads the types of
+// every argument, OUT and TABLE columns included, and the attributes of a composite return
+// type: the columns of the rows the function returns.
 const functionsQuery = `
 SELECT function.proretset,
        function.prorettype = 'pg_catalog.void'::regtype::oid,
+       function.prorettype = 'pg_catalog.record'::regtype::oid,
        function.provariadic <> 0,
        coalesce(function.proargnames, '{}'::text[]),
        coalesce(function.proargmodes::text[], '{}'::text[]),
@@ -23,28 +28,53 @@ SELECT function.proretset,
            FROM unnest(function.proargtypes::oid[]) WITH ORDINALITY AS argument(type, position)
            ORDER BY argument.position
        ),
+       ARRAY(
+           SELECT format_type(argument.type, NULL)
+           FROM unnest(coalesce(function.proallargtypes, function.proargtypes::oid[])) WITH ORDINALITY AS argument(type, position)
+           ORDER BY argument.position
+       ),
+       ARRAY(
+           SELECT attribute.attname::text
+           FROM pg_catalog.pg_attribute AS attribute
+           WHERE attribute.attrelid = return_type.typrelid AND attribute.attnum > 0 AND NOT attribute.attisdropped
+           ORDER BY attribute.attnum
+       ),
+       ARRAY(
+           SELECT format_type(attribute.atttypid, attribute.atttypmod)
+           FROM pg_catalog.pg_attribute AS attribute
+           WHERE attribute.attrelid = return_type.typrelid AND attribute.attnum > 0 AND NOT attribute.attisdropped
+           ORDER BY attribute.attnum
+       ),
        function.pronargdefaults
 FROM pg_catalog.pg_proc AS function
 JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = function.pronamespace
+JOIN pg_catalog.pg_type AS return_type ON return_type.oid = function.prorettype
 WHERE namespace.nspname = $1
   AND function.proname = $2
   AND function.prokind = 'f'
+  AND function.provariadic <> 'pg_catalog."any"'::regtype::oid
   AND function.prorettype NOT IN ('pg_catalog.trigger'::regtype::oid, 'pg_catalog.event_trigger'::regtype::oid, 'pg_catalog.internal'::regtype::oid)
   AND NOT 'pg_catalog.internal'::regtype::oid = ANY(function.proargtypes::oid[])`
 
 type functionRow struct {
 	returnsSet    bool
 	returnsVoid   bool
+	returnsRecord bool
 	variadic      bool
 	names         []string
 	modes         []string
-	types         []string
-	defaultsCount int16
+	// types are those of the input arguments; allTypes those of every argument, in the order
+	// of names and modes.
+	types          []string
+	allTypes       []string
+	attributes     []string
+	attributeTypes []string
+	defaultsCount  int16
 }
 
 // Functions reads the versions of a function of the API schema from the catalog, on every
-// request like tables. Versions that cannot be called with named JSON arguments (variadic, or
-// with an unnamed input) are skipped.
+// request like tables. Versions with an unnamed input are skipped, except a single one of a
+// type that takes the request body (query.UnnamedTypes).
 func (database *Database) Functions(ctx context.Context, name string) ([]query.Function, error) {
 	rows, err := database.pool.Query(ctx, functionsQuery, database.schema, name)
 	if err != nil {
@@ -52,7 +82,8 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 	}
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (functionRow, error) {
 		var function functionRow
-		err := row.Scan(&function.returnsSet, &function.returnsVoid, &function.variadic, &function.names, &function.modes, &function.types, &function.defaultsCount)
+		err := row.Scan(&function.returnsSet, &function.returnsVoid, &function.returnsRecord, &function.variadic, &function.names, &function.modes,
+			&function.types, &function.allTypes, &function.attributes, &function.attributeTypes, &function.defaultsCount)
 		return function, err
 	})
 	if err != nil {
@@ -61,7 +92,7 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 
 	var versions []query.Function
 	for _, row := range found {
-		arguments, callable := inputArguments(row)
+		arguments, unnamed, callable := inputArguments(row)
 		if !callable {
 			continue
 		}
@@ -71,6 +102,9 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 			Arguments:   arguments,
 			ReturnsSet:  row.returnsSet,
 			ReturnsVoid: row.returnsVoid,
+			Columns:     resultColumns(row),
+			Variadic:    row.variadic,
+			Unnamed:     unnamed,
 		})
 	}
 	if len(versions) == 0 {
@@ -81,17 +115,15 @@ func (database *Database) Functions(ctx context.Context, name string) ([]query.F
 
 // inputArguments pairs input argument names with their types. proargnames and proargmodes
 // also list OUT and TABLE columns, which proargtypes leaves out; without modes, every argument
-// is an input.
-func inputArguments(row functionRow) ([]query.Argument, bool) {
-	if row.variadic {
-		return nil, false
-	}
+// is an input, and a VARIADIC one has mode "v". A function is callable when every input has a
+// name, or when its only input is unnamed and of a type that takes the request body.
+func inputArguments(row functionRow) (arguments []query.Argument, unnamed, callable bool) {
 	var names []string
 	if len(row.modes) == 0 {
 		names = row.names
 	} else {
 		for index, mode := range row.modes {
-			if mode == "i" || mode == "b" {
+			if mode == "i" || mode == "b" || mode == "v" {
 				name := ""
 				if index < len(row.names) {
 					name = row.names[index]
@@ -101,13 +133,38 @@ func inputArguments(row functionRow) ([]query.Argument, bool) {
 		}
 	}
 
-	arguments := make([]query.Argument, len(row.types))
+	if len(row.types) == 1 && (len(names) == 0 || names[0] == "") && !row.variadic {
+		if !slices.Contains(query.UnnamedTypes, row.types[0]) {
+			return nil, false, false
+		}
+		return []query.Argument{{Type: row.types[0]}}, true, true
+	}
+	arguments = make([]query.Argument, len(row.types))
 	firstDefault := len(row.types) - int(row.defaultsCount)
 	for index, argumentType := range row.types {
 		if index >= len(names) || names[index] == "" {
-			return nil, false
+			return nil, false, false
 		}
 		arguments[index] = query.Argument{Name: names[index], Type: argumentType, HasDefault: index >= firstDefault}
 	}
-	return arguments, true
+	return arguments, false, true
+}
+
+// resultColumns lists the columns of the rows a function returns: the attributes of a table
+// or composite type, or the OUT and TABLE columns of a function returning record. A function
+// returning a single base value, or a record without declared columns, has none.
+func resultColumns(row functionRow) []query.Column {
+	var columns []query.Column
+	if row.returnsRecord {
+		for index, mode := range row.modes {
+			if (mode == "o" || mode == "b" || mode == "t") && index < len(row.names) && index < len(row.allTypes) {
+				columns = append(columns, query.Column{Name: row.names[index], Type: row.allTypes[index]})
+			}
+		}
+		return columns
+	}
+	for index, name := range row.attributes {
+		columns = append(columns, query.Column{Name: name, Type: row.attributeTypes[index]})
+	}
+	return columns
 }

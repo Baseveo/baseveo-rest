@@ -21,7 +21,10 @@ var (
 		"return":     {"representation", "minimal"},
 		"resolution": {query.ResolutionMerge, query.ResolutionIgnore},
 	}
-	callPreferences = preferenceValues{"return": {"representation"}}
+	callPreferences = preferenceValues{
+		"return": {"representation"},
+		"count":  {string(query.CountExact), string(query.CountPlanned), string(query.CountEstimated)},
+	}
 )
 
 // ObjectMediaType asks for a single row, sent as a JSON object rather than an array.

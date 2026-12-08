@@ -18,6 +18,8 @@ var (
 	ErrConflict         = errors.New("conflict")
 	ErrInvalidInput     = errors.New("invalid input")
 	ErrTimeout          = errors.New("statement timeout")
+	// ErrReadOnly is a write attempted by a function called with GET, which runs read-only.
+	ErrReadOnly = errors.New("write in a read-only call")
 	// ErrRaised is an error a function raised with ERRCODE 'PTxyz' to answer HTTP status xyz.
 	ErrRaised = errors.New("raised by a function")
 	// ErrNoRows and ErrMultipleRows refuse a statement that asked for a single row; Run rolls

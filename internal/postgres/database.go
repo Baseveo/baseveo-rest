@@ -149,6 +149,13 @@ func (database *Database) readKeys(ctx context.Context, table *query.Table) erro
 func (database *Database) Run(ctx context.Context, caller tables.Caller, statement query.Statement) (tables.Result, error) {
 	var result tables.Result
 	err := callerrole.Run(ctx, database.pool, callerrole.Caller{Role: caller.Role, UserID: caller.UserID, UserMetadata: caller.UserMetadata, AppMetadata: caller.AppMetadata}, database.statementTimeout, func(transaction pgx.Tx) error {
+		if statement.ReadOnly {
+			// Turning a transaction read-only is allowed after its first queries, which set
+			// the caller's role.
+			if _, err := transaction.Exec(ctx, "SET LOCAL transaction_read_only = on"); err != nil {
+				return fmt.Errorf("make the transaction read-only: %w", err)
+			}
+		}
 		var body *string
 		row := transaction.QueryRow(ctx, statement.SQL, statement.Arguments...)
 		var err error

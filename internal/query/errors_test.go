@@ -197,7 +197,7 @@ func TestCallErrorsNameTheArgumentsThatWouldFit(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := query.BuildCall(test.versions, parameters(t, ""), []byte(test.body))
+			_, err := post(test.versions, parameters(t, ""), test.body)
 
 			var queryError *query.Error
 			require.ErrorAs(t, err, &queryError)

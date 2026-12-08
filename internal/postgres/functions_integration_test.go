@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,11 +36,18 @@ END $$;
 CREATE FUNCTION integration.succeed_loudly() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'odd' USING ERRCODE = 'PT200'; END $$;
 CREATE FUNCTION integration.unnamed(int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$;
 CREATE FUNCTION integration.secret() RETURNS text LANGUAGE sql AS $$ SELECT 'hidden' $$;
+CREATE FUNCTION integration.numbers(up_to int) RETURNS TABLE (value int, label text, data jsonb)
+    LANGUAGE sql STABLE AS $$ SELECT n, 'n' || n, jsonb_build_object('even', n % 2 = 0) FROM generate_series(1, up_to) AS n $$;
+CREATE FUNCTION integration.total(VARIADIC numbers int[]) RETURNS int LANGUAGE sql AS $$ SELECT sum(n)::int FROM unnest(numbers) AS n $$;
+CREATE FUNCTION integration.echo_body(jsonb) RETURNS jsonb LANGUAGE sql AS $$ SELECT $1 $$;
+CREATE FUNCTION integration.shout(text) RETURNS text LANGUAGE sql AS $$ SELECT upper($1) $$;
+CREATE FUNCTION integration.size(bytea) RETURNS int LANGUAGE sql AS $$ SELECT length($1) $$;
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA integration FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION integration.add_todo, integration.my_todos TO authenticated;
 GRANT EXECUTE ON FUNCTION integration.double(int), integration.double(int, int), integration.nothing,
-    integration.split, integration.echo, integration.refuse, integration.unnamed, integration.charge, integration.charge_with_reason, integration.succeed_loudly TO anon;
+    integration.split, integration.echo, integration.refuse, integration.unnamed, integration.charge, integration.charge_with_reason, integration.succeed_loudly,
+    integration.numbers, integration.total, integration.echo_body, integration.shout, integration.size TO anon;
 `
 
 func newFunctionClient(t *testing.T) client {
@@ -148,6 +156,95 @@ func TestFunctionCallsAreRefusedWhereTheyShouldBe(t *testing.T) {
 
 			assert.Equal(t, test.expectedCode, recorder.Code, recorder.Body.String())
 			assert.Contains(t, recorder.Body.String(), test.expectedText)
+		})
+	}
+}
+
+func TestGetCallsReadWithoutWriting(t *testing.T) {
+	functions := newFunctionClient(t)
+	asAnon := functions.as("anon", "")
+	asAlice := functions.as("authenticated", alice)
+
+	doubled := asAnon(http.MethodGet, "/rpc/double?value=21", "")
+	written := asAlice(http.MethodGet, "/rpc/add_todo?title=milk", "")
+
+	require.Equal(t, http.StatusOK, doubled.Code, doubled.Body.String())
+	assert.JSONEq(t, `42`, doubled.Body.String())
+	assert.Equal(t, http.StatusMethodNotAllowed, written.Code, written.Body.String())
+	assert.Equal(t, http.MethodPost, written.Header().Get("Allow"))
+	assert.Contains(t, written.Body.String(), `"reason":"read_only_sql_transaction"`)
+	assert.Empty(t, titles(t, asAlice(http.MethodPost, "/rpc/my_todos", "")))
+}
+
+func TestRowsOfAFunctionAreFilteredOrderedAndCounted(t *testing.T) {
+	asAnon := newFunctionClient(t).as("anon", "")
+	tests := []struct {
+		name          string
+		method        string
+		target        string
+		body          string
+		expected      string
+		expectedRange string
+	}{
+		{
+			name: "GET with select, filter, order and limit", method: http.MethodGet,
+			target:   "/rpc/numbers?up_to=6&select=value&value=gt.2&order=value.desc&limit=2",
+			expected: `[{"value":6},{"value":5}]`, expectedRange: "0-1/*",
+		},
+		{
+			name: "POST with filters in the query string", method: http.MethodPost, body: `{"up_to":4}`,
+			target:   "/rpc/numbers?select=label,even:data->even&data->>even=eq.true",
+			expected: `[{"label":"n2","even":true},{"label":"n4","even":true}]`, expectedRange: "0-1/*",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := asAnon(test.method, test.target, test.body)
+
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			assert.JSONEq(t, test.expected, recorder.Body.String())
+			assert.Equal(t, test.expectedRange, recorder.Header().Get("Content-Range"))
+		})
+	}
+}
+
+func TestRowsOfAFunctionCanBeCountedExactly(t *testing.T) {
+	client := newFunctionClient(t)
+
+	recorder := client.withHeaders("anon", "", map[string]string{"Prefer": "count=exact"})(http.MethodGet, "/rpc/numbers?up_to=10&value=lte.7&limit=3", "")
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "0-2/7", recorder.Header().Get("Content-Range"))
+}
+
+func TestVariadicAndUnnamedArgumentsAreCalled(t *testing.T) {
+	client := newFunctionClient(t)
+	asAnon := client.as("anon", "")
+	tests := []struct {
+		name        string
+		method      string
+		target      string
+		body        string
+		contentType string
+		expected    string
+	}{
+		{name: "variadic by GET", method: http.MethodGet, target: "/rpc/total?numbers=1&numbers=2&numbers=3", expected: `6`},
+		{name: "variadic by POST", method: http.MethodPost, target: "/rpc/total", body: `{"numbers":[4,5]}`, expected: `9`},
+		{name: "unnamed jsonb", method: http.MethodPost, target: "/rpc/echo_body", body: `[1,{"a":2}]`, expected: `[1,{"a":2}]`},
+		{name: "unnamed text", method: http.MethodPost, target: "/rpc/shout", body: `hello`, contentType: "text/plain", expected: `"HELLO"`},
+		{name: "unnamed bytea", method: http.MethodPost, target: "/rpc/size", body: "\x00\x01", contentType: "application/octet-stream", expected: `2`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var recorder *httptest.ResponseRecorder
+			if test.contentType == "" {
+				recorder = asAnon(test.method, test.target, test.body)
+			} else {
+				recorder = client.withHeaders("anon", "", map[string]string{"Content-Type": test.contentType})(test.method, test.target, test.body)
+			}
+
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			assert.JSONEq(t, test.expected, recorder.Body.String())
 		})
 	}
 }

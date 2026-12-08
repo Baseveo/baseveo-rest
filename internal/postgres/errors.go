@@ -22,6 +22,9 @@ import (
 // raiseExceptionCode is the SQLSTATE of RAISE EXCEPTION without an ERRCODE.
 const raiseExceptionCode = "P0001"
 
+// readOnlyTransactionCode is the SQLSTATE of a write in a read-only transaction.
+const readOnlyTransactionCode = "25006"
+
 // chosenStatus reads the HTTP status a function chose by raising ERRCODE 'PTxyz', the
 // convention PostgREST uses too. Only error statuses count: a function cannot make a failed
 // statement look like a success.
@@ -74,6 +77,8 @@ func (database *Database) translate(ctx context.Context, err error) error {
 		kind = tables.ErrConflict
 	case code == "57014":
 		kind = tables.ErrTimeout
+	case code == readOnlyTransactionCode:
+		kind = tables.ErrReadOnly
 	case strings.HasPrefix(code, "22"), // data exception, such as a value that does not fit the column type
 		code == "23502", // not null violation
 		code == "23514", // check violation
@@ -99,6 +104,10 @@ func (database *Database) translate(ctx context.Context, err error) error {
 		Column:     postgresError.ColumnName,
 		Constraint: postgresError.ConstraintName,
 		Status:     status,
+	}
+	if postgresError.Code == readOnlyTransactionCode {
+		// pgcondition knows only the class of this code, invalid_transaction_state.
+		translated.Reason = "read_only_sql_transaction"
 	}
 	if chosen {
 		// pgcondition has no name for PT codes: they are rest's, not Postgres's.
@@ -159,12 +168,12 @@ const tableNamesQuery = `
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
 	WHERE namespace.nspname = $1 AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')`
 
-// functionNamesQuery lists the plain, non-variadic functions of a schema.
+// functionNamesQuery lists the plain functions of a schema, except VARIADIC "any" ones.
 const functionNamesQuery = `
 	SELECT DISTINCT function_row.proname
 	FROM pg_catalog.pg_proc AS function_row
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = function_row.pronamespace
-	WHERE namespace.nspname = $1 AND function_row.prokind = 'f' AND function_row.provariadic = 0`
+	WHERE namespace.nspname = $1 AND function_row.prokind = 'f' AND function_row.provariadic <> 'pg_catalog."any"'::regtype::oid`
 
 // notFound reports a missing table or function with the closest existing name. Rest already
 // tells a missing name (404) from a forbidden one (403), so suggesting names reveals no more.

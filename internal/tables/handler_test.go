@@ -42,11 +42,17 @@ func (database *fakeDatabase) Table(_ context.Context, name string) (query.Table
 
 var addTodo = query.Function{Schema: "public", Name: "add_todo", Arguments: []query.Argument{{Name: "title", Type: "text"}}}
 
+// openTodos returns rows, which a call reads like a table.
+var openTodos = query.Function{Schema: "public", Name: "open_todos", ReturnsSet: true, Columns: todos.Columns}
+
 func (database *fakeDatabase) Functions(_ context.Context, name string) ([]query.Function, error) {
-	if name != "add_todo" {
-		return nil, &tables.NotFoundError{Kind: tables.ErrFunctionNotFound, Suggestion: suggest.Closest(name, []string{"add_todo"})}
+	switch name {
+	case "add_todo":
+		return []query.Function{addTodo}, nil
+	case "open_todos":
+		return []query.Function{openTodos}, nil
 	}
-	return []query.Function{addTodo}, nil
+	return nil, &tables.NotFoundError{Kind: tables.ErrFunctionNotFound, Suggestion: suggest.Closest(name, []string{"add_todo", "open_todos"})}
 }
 
 func (database *fakeDatabase) Run(_ context.Context, caller tables.Caller, statement query.Statement) (tables.Result, error) {
@@ -262,6 +268,46 @@ func TestCallsAFunctionWithItsNamedArguments(t *testing.T) {
 	require.Len(t, database.ran, 1)
 	assert.Equal(t, []any{`{"title":"milk"}`}, database.ran[0].Arguments)
 	assert.Equal(t, tables.Caller{Role: "anon"}, database.lastCaller)
+}
+
+func TestGetCallsTakeTheirArgumentsFromTheQueryStringAndCannotWrite(t *testing.T) {
+	database := &fakeDatabase{result: `{"id":1}`}
+
+	recorder := serve(t, database, http.MethodGet, "/rpc/add_todo?title=milk", "", map[string]string{tables.RoleHeader: "anon"})
+
+	assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Len(t, database.ran, 1)
+	assert.True(t, database.ran[0].ReadOnly)
+	assert.Equal(t, []any{`{"title":"milk"}`}, database.ran[0].Arguments)
+}
+
+func TestPostCallsMayWrite(t *testing.T) {
+	database := &fakeDatabase{result: `{"id":1}`}
+
+	serve(t, database, http.MethodPost, "/rpc/add_todo", `{"title":"milk"}`, map[string]string{tables.RoleHeader: "anon"})
+
+	require.Len(t, database.ran, 1)
+	assert.False(t, database.ran[0].ReadOnly)
+}
+
+func TestRowsOfAFunctionAreCountedAndRangedLikeATable(t *testing.T) {
+	total := int64(42)
+	database := &fakeDatabase{result: `[]`, rows: 10, total: &total}
+	headers := map[string]string{tables.RoleHeader: "anon", "Prefer": "count=exact"}
+
+	recorder := serve(t, database, http.MethodGet, "/rpc/open_todos?limit=10&title=like.m*", "", headers)
+
+	assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "0-9/42", recorder.Header().Get("Content-Range"))
+}
+
+func TestASingleValueFromAFunctionHasNoRange(t *testing.T) {
+	database := &fakeDatabase{result: `{"id":1}`}
+
+	recorder := serve(t, database, http.MethodPost, "/rpc/add_todo", `{"title":"milk"}`, map[string]string{tables.RoleHeader: "anon"})
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Empty(t, recorder.Header().Get("Content-Range"))
 }
 
 func TestReportsUnknownFunctionsAndBadArgumentsWithoutRunningAnything(t *testing.T) {

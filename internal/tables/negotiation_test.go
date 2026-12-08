@@ -110,7 +110,7 @@ func TestOtherPreferencesAreRefusedRatherThanIgnored(t *testing.T) {
 		},
 		{
 			name: "no rows back from a function", method: http.MethodPost, target: "/rpc/add_todo", prefer: "return=minimal", expected: "return=minimal",
-			expectedAccepted: `["return=representation"]`,
+			expectedAccepted: `["count=estimated","count=exact","count=planned","return=representation"]`,
 		},
 		{
 			name: "strict handling", method: http.MethodGet, target: "/todos", prefer: "handling=strict", expected: "handling=strict",

@@ -47,6 +47,7 @@ func (handler *Handler) Routes() http.Handler {
 	router.HandleFunc("PUT /{table}", handler.replace)
 	router.HandleFunc("DELETE /{table}", handler.remove)
 	router.HandleFunc("POST /rpc/{function}", handler.call)
+	router.HandleFunc("GET /rpc/{function}", handler.callReadOnly)
 	return httperror.WithJSONErrors(router)
 }
 
@@ -91,7 +92,9 @@ var (
 		successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, readsBody: true, preferences: writePreferences, objects: true,
 	}
 	deleteRoute = route{successStatus: http.StatusOK, minimalStatus: http.StatusNoContent, preferences: writePreferences, objects: true}
-	callRoute   = route{successStatus: http.StatusOK, readsBody: true, preferences: callPreferences}
+	callRoute   = route{successStatus: http.StatusOK, readsBody: true, preferences: callPreferences, contentRange: true, objects: true}
+	// readOnlyCallRoute takes its arguments from the query string, and may not write.
+	readOnlyCallRoute = route{successStatus: http.StatusOK, preferences: readPreferences, contentRange: true, objects: true}
 )
 
 // errorResponse is the error format of decision 0016: error and message always, every other
@@ -138,16 +141,29 @@ func (handler *Handler) remove(writer http.ResponseWriter, request *http.Request
 	}))
 }
 
-// call runs a function of the API schema with the named arguments of the JSON body. Postgres
-// checks that the caller's role may execute it.
+// call runs a function of the API schema with the arguments of the body. Postgres checks that
+// the caller's role may execute it.
 func (handler *Handler) call(writer http.ResponseWriter, request *http.Request) {
-	handler.serve(writer, request, callRoute, func(request *http.Request, body []byte, _ query.Options) (query.Statement, error) {
+	handler.serve(writer, request, callRoute, handler.onFunction(false))
+}
+
+// callReadOnly runs a function with the arguments of the query string, in a read-only
+// transaction.
+func (handler *Handler) callReadOnly(writer http.ResponseWriter, request *http.Request) {
+	handler.serve(writer, request, readOnlyCallRoute, handler.onFunction(true))
+}
+
+func (handler *Handler) onFunction(readOnly bool) preparer {
+	return func(request *http.Request, body []byte, options query.Options) (query.Statement, error) {
 		versions, err := handler.database.Functions(request.Context(), request.PathValue("function"))
 		if err != nil {
 			return query.Statement{}, err
 		}
-		return query.BuildCall(versions, request.URL.Query(), body)
-	})
+		return query.BuildCall(query.CallRequest{
+			Versions: versions, ReadOnly: readOnly, Parameters: request.URL.Query(), Body: body,
+			MaxRows: handler.maxRows, Options: options,
+		})
+	}
 }
 
 func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request, kind route, prepare preparer) {
@@ -192,7 +208,7 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		writer.WriteHeader(kind.minimalStatus)
 		return
 	}
-	if kind.contentRange {
+	if kind.contentRange && statement.CountsRows {
 		writer.Header().Set("Content-Range", contentRange(statement.Offset, result))
 	}
 	body, contentType := result.Body, "application/json"
@@ -326,6 +342,11 @@ func writeDatabaseError(writer http.ResponseWriter, request *http.Request, calle
 	case errors.Is(err, ErrInvalidInput):
 		response.Error = "invalid_input"
 		writeResponse(writer, http.StatusBadRequest, response)
+	case errors.Is(err, ErrReadOnly):
+		response.Error = "method_not_allowed"
+		response.Message = "the function writes, and calls made with GET are read-only: call it with POST (" + response.Message + ")"
+		writer.Header().Set("Allow", http.MethodPost)
+		writeResponse(writer, http.StatusMethodNotAllowed, response)
 	case errors.Is(err, ErrTimeout):
 		response.Error = "statement_timeout"
 		response.Message = "the query took too long"

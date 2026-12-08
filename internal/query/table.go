@@ -31,6 +31,8 @@ type Table struct {
 	// ForeignKeys lists the foreign keys between this table and the tables of its schema, in
 	// both directions: those of the table, and those of other tables that reference it.
 	ForeignKeys []ForeignKey
+	// from, set for the rows a function returns, writes the call that produces them.
+	from func(statement *builder) string
 }
 
 // ForeignKey is a foreign key constraint: Columns of Table reference ReferencedColumns of
@@ -58,6 +60,8 @@ type Statement struct {
 	Count *Count
 	// Single statements must return exactly one row, or be rolled back.
 	Single bool
+	// ReadOnly statements run in a read-only transaction: calls made by GET.
+	ReadOnly bool
 }
 
 func (table Table) column(name string) (Column, bool) {
@@ -69,7 +73,20 @@ func (table Table) column(name string) (Column, bool) {
 	return Column{}, false
 }
 
+// fromClause is what a read names in FROM: the table, or the call that produces the rows of a
+// function result, its arguments bound into statement.
+func (table Table) fromClause(statement *builder) string {
+	if table.from == nil {
+		return table.identifier()
+	}
+	return table.from(statement) + " AS " + table.identifier()
+}
+
+// identifier names the table in SQL; the rows of a function call go by the function's name.
 func (table Table) identifier() string {
+	if table.from != nil {
+		return quoteIdentifier(table.Name)
+	}
 	return quoteIdentifier(table.Schema) + "." + quoteIdentifier(table.Name)
 }
 

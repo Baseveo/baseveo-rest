@@ -93,14 +93,24 @@ func TestAnObjectWithNoRowsBackIsRefused(t *testing.T) {
 	assert.Empty(t, database.ran)
 }
 
-func TestFunctionsDoNotAnswerWithAnObject(t *testing.T) {
+func TestFunctionsReturningOneValueDoNotAnswerWithAnObject(t *testing.T) {
 	database := &fakeDatabase{}
 
 	recorder := serve(t, database, http.MethodPost, "/rpc/add_todo", `{"title":"milk"}`, withHeader("Accept", objectType))
 
-	assert.Equal(t, http.StatusNotAcceptable, recorder.Code)
-	assert.JSONEq(t, `{"error":"not_acceptable","reason":"unsupported_media_type","parameter":"Accept",
-		"message":"responses are only JSON: send Accept: application/json, or no Accept header",
-		"expected":["application/json"]}`, recorder.Body.String())
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.JSONEq(t, `{"error":"invalid_query","reason":"not_rows_result",
+		"message":"invalid query: add_todo does not return rows: counting and single objects apply to functions that return a set of rows"}`, recorder.Body.String())
 	assert.Empty(t, database.ran)
+}
+
+func TestFunctionsReturningRowsAnswerWithAnObject(t *testing.T) {
+	database := &fakeDatabase{result: `[{"id":1}]`, rows: 1}
+
+	recorder := serve(t, database, http.MethodGet, "/rpc/open_todos?id=eq.1", "", withHeader("Accept", objectType))
+
+	assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.JSONEq(t, `{"id":1}`, recorder.Body.String())
+	require.Len(t, database.ran, 1)
+	assert.True(t, database.ran[0].Single)
 }
