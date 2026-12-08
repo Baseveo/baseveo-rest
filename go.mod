@@ -2,6 +2,8 @@ module github.com/baseveo/baseveo-rest
 
 go 1.27.0
 
+toolchain go1.27.4
+
 require (
 	github.com/baseveo/baseveo-go v0.10.0
 	github.com/jackc/pgx/v5 v5.13.0
