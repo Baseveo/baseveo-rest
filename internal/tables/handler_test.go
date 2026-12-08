@@ -136,6 +136,16 @@ func TestTheCallersMetadataReachesTheDatabase(t *testing.T) {
 	}, database.lastCaller)
 }
 
+func TestTheCallersClaimsReachTheDatabase(t *testing.T) {
+	database := &fakeDatabase{result: `[]`}
+
+	serve(t, database, http.MethodGet, "/todos", "", map[string]string{
+		tables.RoleHeader: "authenticated", tables.UserIDHeader: "alice-id", tables.ClaimsHeader: `{"aal":"aal2"}`,
+	})
+
+	assert.Equal(t, tables.Caller{Role: "authenticated", UserID: "alice-id", Claims: `{"aal":"aal2"}`}, database.lastCaller)
+}
+
 func TestRejectsRequestsWithoutAValidIdentity(t *testing.T) {
 	tests := []struct {
 		name    string

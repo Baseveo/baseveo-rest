@@ -139,7 +139,7 @@ Elle ne montre que ce que le rôle de l'appelant peut employer : une table s'il 
 
 ## Rendre une table accessible
 
-Le service crée au démarrage les rôles `anon`, `authenticated` et `service_role`, et les fonctions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` et `baseveo.app_metadata()` (les objets du jeton en `jsonb`, `{}` sans jeton). Une nouvelle table n'est accessible qu'à `service_role` ; pour les autres rôles, il faut l'accorder et l'encadrer par des politiques :
+Le service crée au démarrage les rôles `anon`, `authenticated` et `service_role`, et les fonctions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` et `baseveo.app_metadata()` (les objets du jeton en `jsonb`, `{}` sans jeton), `baseveo.jwt()` (tous les claims du jeton en `jsonb`, transmis par le gateway dans `X-Baseveo-Claims`), `baseveo.aal()` (`aal1` ou `aal2`, `null` sans jeton) et `baseveo.is_anonymous()` (décision 0023). Par exemple `USING (baseveo.aal() = 'aal2')` réserve une table aux sessions vérifiées par un second facteur. Une nouvelle table n'est accessible qu'à `service_role` ; pour les autres rôles, il faut l'accorder et l'encadrer par des politiques :
 
 ```sql
 CREATE TABLE todos (

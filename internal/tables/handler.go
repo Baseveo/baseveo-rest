@@ -26,6 +26,8 @@ const (
 	UserIDHeader       = "X-Baseveo-User-Id"
 	UserMetadataHeader = "X-Baseveo-User-Metadata"
 	AppMetadataHeader  = "X-Baseveo-App-Metadata"
+	// ClaimsHeader carries every claim of the caller's token, for baseveo.jwt() (decision 0023).
+	ClaimsHeader = "X-Baseveo-Claims"
 )
 
 const maximumRequestBodyBytes = 1 << 20
@@ -263,6 +265,7 @@ func callerFrom(request *http.Request) (Caller, bool) {
 		UserID:       request.Header.Get(UserIDHeader),
 		UserMetadata: request.Header.Get(UserMetadataHeader),
 		AppMetadata:  request.Header.Get(AppMetadataHeader),
+		Claims:       request.Header.Get(ClaimsHeader),
 	}
 	switch caller.Role {
 	case RoleAnon, RoleServiceRole:
