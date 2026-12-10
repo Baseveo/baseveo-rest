@@ -191,6 +191,8 @@ A function runs with the caller's role, and therefore under RLS. A `SECURITY DEF
 | `STATEMENT_TIMEOUT` | `10s` | Maximum duration of an SQL query |
 | `PORT` | `8002` | Listening port |
 
+`GET /healthz` answers without the gateway secret: `{"service":"rest","status":"ok","version"}`, the version being the release tag, or `dev` for a local build. Through the gateway: `GET /rest/v1/healthz` with an API key.
+
 ## Checking
 
 ```bash
