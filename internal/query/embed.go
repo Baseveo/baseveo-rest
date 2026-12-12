@@ -11,7 +11,7 @@ import (
 	"github.com/baseveo/baseveo-go/suggest"
 )
 
-// maximumRelationships bounds the subqueries one request can generate (decision 0017).
+// maximumRelationships bounds the subqueries one request can generate.
 const maximumRelationships = 10
 
 // relationship links a parent table to an embedded one, resolved from a foreign key.

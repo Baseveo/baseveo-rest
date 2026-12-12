@@ -20,7 +20,7 @@ var comparisonOperators = map[string]string{
 	"lte": "<=",
 }
 
-// containmentOperators compare arrays, ranges and jsonb values (decision 0021).
+// containmentOperators compare arrays, ranges and jsonb values.
 var containmentOperators = map[string]string{
 	"cs":  "@>",
 	"cd":  "<@",

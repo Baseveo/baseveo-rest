@@ -1,5 +1,5 @@
 // Package openapi describes the API of an exposed schema as an OpenAPI 3.1 document, showing
-// only the tables and functions the caller's role may use (decision 0021).
+// only the tables and functions the caller's role may use.
 package openapi
 
 import (

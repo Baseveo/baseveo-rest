@@ -13,7 +13,7 @@ import (
 // preferenceValues lists, for each Prefer preference a route applies, the values it accepts.
 type preferenceValues map[string][]string
 
-// Preferences of each kind of route (decisions 0016 and 0017). Anything else is refused.
+// Preferences of each kind of route. Anything else is refused.
 var (
 	readPreferences   = preferenceValues{"count": {string(query.CountExact), string(query.CountPlanned), string(query.CountEstimated)}}
 	writePreferences  = preferenceValues{"return": {"representation", "minimal"}}

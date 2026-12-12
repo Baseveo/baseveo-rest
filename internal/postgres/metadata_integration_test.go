@@ -12,7 +12,7 @@ import (
 )
 
 // premiumFixture keeps reports to callers whose app_metadata says they pay, as an
-// application would with a plan set by its server (decision 0018).
+// application would with a plan set by its server.
 const premiumFixture = `
 CREATE TABLE integration.reports (id bigint PRIMARY KEY, title text NOT NULL);
 INSERT INTO integration.reports VALUES (1, 'Quarterly numbers');

@@ -26,7 +26,7 @@ const (
 	UserIDHeader       = "X-Baseveo-User-Id"
 	UserMetadataHeader = "X-Baseveo-User-Metadata"
 	AppMetadataHeader  = "X-Baseveo-App-Metadata"
-	// ClaimsHeader carries every claim of the caller's token, for baseveo.jwt() (decision 0023).
+	// ClaimsHeader carries every claim of the caller's token, for baseveo.jwt().
 	ClaimsHeader = "X-Baseveo-Claims"
 )
 
@@ -107,7 +107,7 @@ var (
 	readOnlyCallRoute = route{successStatus: http.StatusOK, preferences: readPreferences, contentRange: true, objects: true}
 )
 
-// errorResponse is the error format of decision 0016: error and message always, every other
+// errorResponse is the error format every service shares: error and message always, every other
 // field only when it has a value.
 type errorResponse struct {
 	Error      string   `json:"error"`

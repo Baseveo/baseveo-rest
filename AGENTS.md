@@ -15,7 +15,7 @@ Baseveo Go service: REST API over a Postgres schema, run with the caller's role.
 
 ## Structure
 
-- `internal/query`: request parameters and body into parameterized SQL (`build.go` for tables, `call.go` for `/rpc`), without database access; structured errors in `errors.go` (decision 0016)
+- `internal/query`: request parameters and body into parameterized SQL (`build.go` for tables, `call.go` for `/rpc`), without database access; structured errors in `errors.go`
 - `internal/suggest`: closest known name to a mistyped name, for error suggestions
 - `internal/tables`: HTTP API, caller identity, `Database` interface and errors
 - `internal/postgres`: reading the catalog (tables, and callable functions in `functions.go`), running with `SET LOCAL ROLE`, translating Postgres errors and name suggestions (`errors.go`), embedded migrations (`migrations/`)
