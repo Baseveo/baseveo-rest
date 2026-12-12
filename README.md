@@ -179,6 +179,13 @@ To apply this to every function this role creates afterwards: `ALTER DEFAULT PRI
 
 A function runs with the caller's role, and therefore under RLS. A `SECURITY DEFINER` function runs with its owner's privileges and bypasses RLS: keep it for cases that require it, check the caller with `baseveo.user_id()` inside, and set its `search_path` (`SET search_path = ''` and qualified names).
 
+## SQL interface
+
+From 1.0.0, what this section lists keeps working within a major version: policies and queries may rely on it. Anything else in the `rest` schema, and the `request.*` settings the service sets in each transaction, is internal and may change.
+
+- The request roles: `anon`, `authenticated` and `service_role`.
+- The functions `baseveo.user_id()` (`uuid`), `baseveo.role()` (`text`), `baseveo.user_metadata()` and `baseveo.app_metadata()` (`jsonb`), `baseveo.jwt()` (`jsonb`), `baseveo.aal()` (`text`) and `baseveo.is_anonymous()` (`boolean`), as described in "Making a table accessible". The claims inside `baseveo.jwt()` are those that `baseveo-auth` documents.
+
 ## Configuration
 
 | Variable | Default | Role |
