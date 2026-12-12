@@ -216,11 +216,9 @@ BASEVEO_REST_TEST_DATABASE_URL='postgres://postgres:test@127.0.0.1:55463/postgre
 docker stop baseveo-rest-test-db
 ```
 
-## Not done yet
+## Planned work
 
-- Relations on a function's result, and between tables of different schemas.
-- Aggregates, CSV and GeoJSON responses, `explain`.
-- `Prefer: tx=rollback`, `max-affected` and `missing=default`.
+What is planned, and the known gaps, are described in the [issues of this repository](https://github.com/Baseveo/baseveo-rest/issues). This README describes only what exists.
 
 ## License
 
