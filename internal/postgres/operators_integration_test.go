@@ -72,6 +72,52 @@ func TestNewOperatorsSelectTheExpectedRows(t *testing.T) {
 	}
 }
 
+func TestSpecialCharactersOfAValueCanBeMatched(t *testing.T) {
+	const fixture = `
+CREATE TABLE integration.labels (id bigint PRIMARY KEY, title text NOT NULL);
+GRANT SELECT ON integration.labels TO anon;
+CREATE FUNCTION integration.all_labels() RETURNS SETOF integration.labels LANGUAGE sql STABLE AS 'SELECT * FROM integration.labels';
+GRANT EXECUTE ON FUNCTION integration.all_labels() TO anon;
+INSERT INTO integration.labels VALUES
+    (1, 'say "hi"'), (2, 'plain'), (3, 'a*b'), (4, '100%'), (5, '1000'), (6, 'a_c'), (7, 'abc'), (8, 'a\b'), (9, 'a "b"');
+`
+	tests := []struct {
+		name        string
+		filter      string
+		expectedIDs []float64
+	}{
+		{name: "quotes in a list", filter: `title=in.("say \"hi\"",plain)`, expectedIDs: []float64{1, 2}},
+		{name: "backslash in a list", filter: `title=in.("a\\b")`, expectedIDs: []float64{8}},
+		{name: "quotes in a group", filter: `or=(title.eq."a \"b\"",title.eq.plain)`, expectedIDs: []float64{2, 9}},
+		{name: "literal star", filter: `title=like.*\**`, expectedIDs: []float64{3}},
+		{name: "literal percent", filter: "title=like.100%", expectedIDs: []float64{4}},
+		{name: "literal underscore", filter: "title=ilike.A_C", expectedIDs: []float64{6}},
+		{name: "literal backslash", filter: `title=like.a\\*`, expectedIDs: []float64{8}},
+		{name: "any of a list", filter: `title=like(any).{"*\\**",100%}`, expectedIDs: []float64{3, 4}},
+		{name: "all of a list", filter: `title=like(all).{a*,*_*}`, expectedIDs: []float64{6}},
+		{name: "any of a list, without case", filter: `title=ilike(any).{A_C,"SAY \"HI\""}`, expectedIDs: []float64{1, 6}},
+		{name: "all of a list, without case", filter: `title=ilike(all).{"A\\\\*",*B}`, expectedIDs: []float64{8}},
+	}
+	read := newClient(t, fixture).as(tables.RoleAnon, "")
+
+	for _, relation := range []string{"/labels", "/rpc/all_labels"} {
+		for _, test := range tests {
+			t.Run(relation+" "+test.name, func(t *testing.T) {
+				name, value, _ := cut(test.filter)
+
+				recorder := read(http.MethodGet, relation+"?select=id&order=id&"+name+"="+url.QueryEscape(value), "")
+
+				require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+				var ids []float64
+				for _, row := range rows(t, recorder) {
+					ids = append(ids, row["id"].(float64))
+				}
+				assert.Equal(t, test.expectedIDs, ids)
+			})
+		}
+	}
+}
+
 func TestAnUnknownSearchConfigurationIsTheCallersMistake(t *testing.T) {
 	client := newClient(t, articlesFixture)
 

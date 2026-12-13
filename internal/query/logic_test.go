@@ -41,6 +41,24 @@ func TestLogicalFiltersCombineConditions(t *testing.T) {
 			expectedArguments: []any{"milk, eggs (2)", "bread"},
 		},
 		{
+			name:              "quoted value with escaped quotes and backslashes",
+			rawQuery:          `or=(title.eq."a \"b\", (c\\",title.not.eq.c)`,
+			expectedWhere:     `WHERE ("title" = CAST($1::text AS text) OR NOT ("title" = CAST($2::text AS text)))`,
+			expectedArguments: []any{`a "b", (c\`, "c"},
+		},
+		{
+			name:              "quoted pattern: the quotes' escapes, then those of like",
+			rawQuery:          `or=(title.like."*\\*, 100%25",id.in.(1,2))`,
+			expectedWhere:     `WHERE ("title"::text LIKE $1::text ESCAPE '\' OR "id" = ANY(CAST($2::text[] AS bigint[])))`,
+			expectedArguments: []any{`%*, 100\%`, []string{"1", "2"}},
+		},
+		{
+			name:              "in list with an escaped quote inside a group",
+			rawQuery:          `or=(title.in.("a\",b",c),id.eq.1)`,
+			expectedWhere:     `WHERE ("title" = ANY(CAST($1::text[] AS text[])) OR "id" = CAST($2::text AS bigint))`,
+			expectedArguments: []any{[]string{`a",b`, "c"}, "1"},
+		},
+		{
 			name:              "in list inside a group, with other filters",
 			rawQuery:          "and=(id.in.(1,2),done.is.false)&title=eq.milk",
 			expectedWhere:     `WHERE ("id" = ANY(CAST($1::text[] AS bigint[])) AND "done" IS FALSE) AND "title" = CAST($2::text AS text)`,
@@ -82,6 +100,14 @@ func TestLogicalFilterErrorsPointIntoTheParameter(t *testing.T) {
 		{
 			name: "unclosed", rawQuery: "and=(id.eq.1,done.is.true",
 			expected: query.Error{Reason: query.ReasonMalformedLogicalFilter, Message: "the list of filters is not closed", Parameter: "and", Position: 22, Expected: []string{",", ")"}},
+		},
+		{
+			name: "unknown escape", rawQuery: `or=(id.eq.1,title.not.eq."é\n")`,
+			expected: query.Error{Reason: query.ReasonMalformedLogicalFilter, Message: `in double quotes, a backslash must be followed by " or \`, Parameter: "or", Position: 25, Expected: []string{`\"`, `\\`}},
+		},
+		{
+			name: "escaped closing quote", rawQuery: `or=(title.eq."a\")`,
+			expected: query.Error{Reason: query.ReasonMalformedLogicalFilter, Message: "the list of filters is not closed", Parameter: "or", Position: 16, Expected: []string{",", ")"}},
 		},
 		{
 			name: "empty", rawQuery: "or=()",

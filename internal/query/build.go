@@ -530,8 +530,9 @@ func nonNegativeInteger(parameters url.Values, name string, fallback int) (int, 
 	return parsed, nil
 }
 
-// parseList reads "(a,b,c)". Double quotes keep commas inside a value: ("a,b",c). Error
-// positions count from the start of value; the caller sets the parameter.
+// parseList reads "(a,b,c)". Double quotes keep commas inside a value: ("a,b",c), where \" and
+// \\ write a quote and a backslash. Error positions count from the start of value; the caller
+// sets the parameter.
 func parseList(value string) ([]string, *Error) {
 	inner, found := strings.CutPrefix(value, "(")
 	if !found || !strings.HasSuffix(inner, ")") {
@@ -543,30 +544,36 @@ func parseList(value string) ([]string, *Error) {
 	}
 
 	var (
-		values        []string
-		current       strings.Builder
-		quoted        bool
-		quotePosition int
+		values  []string
+		current strings.Builder
+		quoted  bool
+		// lastQuote is the index in inner of the last opening quote. In value, which starts with
+		// the parenthesis, it is one further.
+		lastQuote int
 	)
-	// Characters of value read so far: the opening parenthesis.
-	read := 1
-	for _, character := range inner {
-		read++
-		switch {
+	for index := 0; index < len(inner); index++ {
+		switch character := inner[index]; {
+		case character == '\\' && quoted:
+			escaped, valid := escapedCharacter(inner[index:])
+			if !valid {
+				return nil, &Error{Reason: ReasonMalformedList, Message: badEscapeMessage, Position: positionAfter(value[:index+1]), Expected: escapes}
+			}
+			current.WriteByte(escaped)
+			index++
 		case character == '"':
 			quoted = !quoted
 			if quoted {
-				quotePosition = read
+				lastQuote = index
 			}
 		case character == ',' && !quoted:
 			values = append(values, current.String())
 			current.Reset()
 		default:
-			current.WriteRune(character)
+			current.WriteByte(character)
 		}
 	}
 	if quoted {
-		return nil, &Error{Reason: ReasonMalformedList, Message: "unclosed quote in list", Position: quotePosition}
+		return nil, &Error{Reason: ReasonMalformedList, Message: "unclosed quote in list", Position: positionAfter(value[:lastQuote+1])}
 	}
 	return append(values, current.String()), nil
 }

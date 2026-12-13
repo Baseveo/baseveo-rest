@@ -73,6 +73,16 @@ func TestReadErrorsSayWhereTheQueryIsWrongAndWhatWouldFit(t *testing.T) {
 			expected: query.Error{Reason: query.ReasonMalformedList, Message: "unclosed quote in list", Parameter: "title", Position: 7},
 		},
 		{
+			name:     "in with an escaped closing quote",
+			rawQuery: `title=in.("é","b\")`,
+			expected: query.Error{Reason: query.ReasonMalformedList, Message: "unclosed quote in list", Parameter: "title", Position: 9},
+		},
+		{
+			name:     "in with an unknown escape",
+			rawQuery: `title=in.("é","b\n")`,
+			expected: query.Error{Reason: query.ReasonMalformedList, Message: `in double quotes, a backslash must be followed by " or \`, Parameter: "title", Position: 11, Expected: []string{`\"`, `\\`}},
+		},
+		{
 			name:     "negative limit",
 			rawQuery: "limit=-1",
 			expected: query.Error{Reason: query.ReasonInvalidInteger, Message: "limit must be a non-negative integer", Parameter: "limit"},

@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
@@ -69,6 +70,51 @@ func TestNewOperatorsTranslateToPostgres(t *testing.T) {
 
 			assert.Equal(t, test.expectedWhere, clause)
 			assert.Equal(t, test.expectedArguments, arguments)
+		})
+	}
+}
+
+func TestOnlyUnescapedStarsAreWildcards(t *testing.T) {
+	tests := []struct {
+		name, value, expected string
+	}{
+		{name: "star", value: "a*b", expected: "a%b"},
+		{name: "escaped star", value: `*\**`, expected: "%*%"},
+		{name: "percent and underscore", value: "100%_", expected: `100\%\_`},
+		{name: "escaped backslash before a star", value: `a\\*`, expected: `a\\%`},
+		{name: "backslash before another character", value: `C:\dir\_`, expected: `C:\\dir\\\_`},
+		{name: "final backslash", value: `a\`, expected: `a\\`},
+		{name: "accents", value: "é*", expected: "é%"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			clause, arguments := where(t, "body=like."+url.QueryEscape(test.value))
+
+			assert.Equal(t, `"body"::text LIKE $1::text ESCAPE '\'`, clause)
+			assert.Equal(t, []any{test.expected}, arguments)
+		})
+	}
+}
+
+func TestPatternsOfAListFollowTheSameRules(t *testing.T) {
+	// A backslash is doubled in a Postgres array: `{"\\*"}` holds the pattern `\*`.
+	tests := []struct {
+		name, value, expected string
+	}{
+		{name: "stars, quoted or not", value: `{a*,"b,*"}`, expected: `{a%,"b,%"}`},
+		{name: "escaped star", value: `{"*\\**",\\*}`, expected: `{"%*%",*}`},
+		{name: "percent and underscore", value: `{100%,"a_c"}`, expected: `{100\\%,"a\\_c"}`},
+		{name: "escaped backslash", value: `{"a\\\\*"}`, expected: `{"a\\\\%"}`},
+		{name: "backslash at the end of an element", value: `{"a\\",*}`, expected: `{"a\\\\",%}`},
+		{name: "quote, comma and brace escaped for the array", value: `{"say \"hi\"",a\,b\}}`, expected: `{"say \"hi\"",a\,b\}}`},
+		{name: "null and spaces", value: `{ NULL , a }`, expected: `{ NULL , a }`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			clause, arguments := where(t, "body=ilike(any)."+url.QueryEscape(test.value))
+
+			assert.Equal(t, `"body"::text ILIKE ANY(CAST($1::text AS text[]))`, clause)
+			assert.Equal(t, []any{test.expected}, arguments)
 		})
 	}
 }

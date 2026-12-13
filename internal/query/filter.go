@@ -201,7 +201,7 @@ func (statement *builder) operatorCondition(filtered target, operator, argument 
 	case containmentOperators[operator] != "":
 		return fmt.Sprintf("%s %s CAST(%s::text AS %s)", name, containmentOperators[operator], statement.bind(value), filtered.sqlType), nil
 	case operator == "like" || operator == "ilike":
-		return fmt.Sprintf("%s::text %s %s::text", name, textOperators[operator], statement.bind(strings.ReplaceAll(value, "*", "%"))), nil
+		return fmt.Sprintf(`%s::text %s %s::text ESCAPE '\'`, name, textOperators[operator], statement.bind(likePattern(value))), nil
 	case operator == "match" || operator == "imatch":
 		return fmt.Sprintf("%s::text %s %s::text", name, textOperators[operator], statement.bind(value)), nil
 	case searchFunctions[operator] != "":
@@ -289,7 +289,8 @@ func (statement *builder) quantified(filtered target, operator, quantifier, valu
 	case comparisonOperators[operator] != "":
 		return fmt.Sprintf("%s %s %s(CAST(%s::text AS %s[]))", filtered.sql, comparisonOperators[operator], keyword, statement.bind(value), filtered.sqlType), nil
 	case operator == "like" || operator == "ilike":
-		return fmt.Sprintf("%s::text %s %s(CAST(%s::text AS text[]))", filtered.sql, textOperators[operator], keyword, statement.bind(strings.ReplaceAll(value, "*", "%"))), nil
+		// LIKE ANY takes no ESCAPE clause: the backslash is its default.
+		return fmt.Sprintf("%s::text %s %s(CAST(%s::text AS text[]))", filtered.sql, textOperators[operator], keyword, statement.bind(likePatterns(value))), nil
 	default:
 		return fmt.Sprintf("%s::text %s %s(CAST(%s::text AS text[]))", filtered.sql, textOperators[operator], keyword, statement.bind(value)), nil
 	}
