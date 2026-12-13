@@ -99,7 +99,12 @@ func (parser *logicalParser) item() (string, error) {
 	expressionStart := parser.index
 	expression := parser.expression()
 
-	condition, err := parser.statement.condition(target, unquoteValue(expression))
+	unquoted, badEscape := unquoteValue(expression)
+	if badEscape >= 0 {
+		parser.index = expressionStart + badEscape
+		return "", parser.fail(badEscapeMessage, escapes)
+	}
+	condition, err := parser.statement.condition(target, unquoted)
 	var queryError *Error
 	if errors.As(err, &queryError) {
 		queryError.Parameter = parser.parameter
@@ -111,11 +116,14 @@ func (parser *logicalParser) item() (string, error) {
 }
 
 // expression reads an operator and its value up to the comma or parenthesis that ends the
-// filter. Parentheses of an in list and text in double quotes belong to the value.
+// filter. Parentheses of an in list and text in double quotes belong to the value; a backslash
+// in quotes keeps the next character from closing them.
 func (parser *logicalParser) expression() string {
 	start, depth, quoted := parser.index, 0, false
 	for ; parser.index < len(parser.text); parser.index++ {
 		switch character := parser.text[parser.index]; {
+		case character == '\\' && quoted && parser.index+1 < len(parser.text):
+			parser.index++
 		case character == '"':
 			quoted = !quoted
 		case quoted:
@@ -131,11 +139,28 @@ func (parser *logicalParser) expression() string {
 }
 
 // unquoteValue removes the double quotes around the value of a filter such as eq."a,b", which
-// let it hold commas and parentheses. An in list reads its own quotes.
-func unquoteValue(expression string) string {
+// let it hold commas and parentheses, and reads the escapes \" and \\ between them. An in list
+// reads its own quotes. badEscape is the index in expression of a backslash that starts neither
+// escape, or -1.
+func unquoteValue(expression string) (unquoted string, badEscape int) {
 	operatorPart, value, found := strings.Cut(strings.TrimPrefix(expression, "not."), ".")
 	if !found || operatorPart == "in" || len(value) < 2 || !strings.HasPrefix(value, `"`) || !strings.HasSuffix(value, `"`) {
-		return expression
+		return expression, -1
 	}
-	return expression[:len(expression)-len(value)] + value[1:len(value)-1]
+	start := len(expression) - len(value)
+	var result strings.Builder
+	result.WriteString(expression[:start])
+	for index := start + 1; index < len(expression)-1; index++ {
+		if expression[index] != '\\' {
+			result.WriteByte(expression[index])
+			continue
+		}
+		escaped, valid := escapedCharacter(expression[index:])
+		if !valid {
+			return "", index
+		}
+		result.WriteByte(escaped)
+		index++
+	}
+	return result.String(), -1
 }

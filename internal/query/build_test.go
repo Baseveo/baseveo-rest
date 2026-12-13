@@ -78,7 +78,7 @@ func TestBuildReadTranslatesTheQueryString(t *testing.T) {
 		{
 			name:              "ilike with star wildcards",
 			rawQuery:          "title=ilike.*milk*",
-			expectedSQL:       `SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT * FROM "public"."todos" WHERE "title"::text ILIKE $1::text LIMIT $2 OFFSET $3) AS selected`,
+			expectedSQL:       `SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT * FROM "public"."todos" WHERE "title"::text ILIKE $1::text ESCAPE '\' LIMIT $2 OFFSET $3) AS selected`,
 			expectedArguments: []any{"%milk%", 100, 0},
 		},
 		{
@@ -86,6 +86,12 @@ func TestBuildReadTranslatesTheQueryString(t *testing.T) {
 			rawQuery:          `title=in.(milk,"eggs, large")`,
 			expectedSQL:       `SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT * FROM "public"."todos" WHERE "title" = ANY(CAST($1::text[] AS text[])) LIMIT $2 OFFSET $3) AS selected`,
 			expectedArguments: []any{[]string{"milk", "eggs, large"}, 100, 0},
+		},
+		{
+			name:              "in list with escaped quotes and backslashes",
+			rawQuery:          `title=in.("say \"hi\"",plain,"C:\\, D:\\",a\b)`,
+			expectedSQL:       `SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT * FROM "public"."todos" WHERE "title" = ANY(CAST($1::text[] AS text[])) LIMIT $2 OFFSET $3) AS selected`,
+			expectedArguments: []any{[]string{`say "hi"`, "plain", `C:\, D:\`, `a\b`}, 100, 0},
 		},
 		{
 			name:              "negated filter",
