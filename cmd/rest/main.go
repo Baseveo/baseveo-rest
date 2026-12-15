@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/baseveo/baseveo-go/callerrole"
 	"github.com/baseveo/baseveo-go/gatewayauth"
 	"github.com/baseveo/baseveo-go/requestid"
 	"github.com/baseveo/baseveo-rest/internal/config"
@@ -51,16 +52,17 @@ func run() error {
 	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := migrateAsOwner(signalContext, settings.OwnerDatabaseURL); err != nil {
+		return err
+	}
 	pool, err := pgxpool.New(signalContext, settings.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("create database pool: %w", err)
 	}
 	defer pool.Close()
-	if err := pool.Ping(signalContext); err != nil {
-		return fmt.Errorf("reach database: %w", err)
-	}
-	if err := postgres.Migrate(signalContext, pool); err != nil {
-		return fmt.Errorf("migrate database: %w", err)
+	// Requests run SQL the project writes: a RESET ROLE in it must not reach the owner.
+	if err := callerrole.CheckLoginRole(signalContext, pool); err != nil {
+		return fmt.Errorf("DATABASE_URL: %w", err)
 	}
 
 	guard, err := gatewayauth.New(settings.GatewaySecret)
@@ -101,4 +103,18 @@ func run() error {
 	shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return server.Shutdown(shutdownContext)
+}
+
+// migrateAsOwner runs the migrations as the owner of the exposed schemas, then lets that
+// connection go: no request ever runs on it.
+func migrateAsOwner(ctx context.Context, ownerDatabaseURL string) error {
+	ownerPool, err := pgxpool.New(ctx, ownerDatabaseURL)
+	if err != nil {
+		return fmt.Errorf("create owner database pool: %w", err)
+	}
+	defer ownerPool.Close()
+	if err := postgres.Migrate(ctx, ownerPool); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	return nil
 }
