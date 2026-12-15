@@ -151,3 +151,44 @@ func TestUnknownNamesComeWithTheClosestExistingOne(t *testing.T) {
 		})
 	}
 }
+
+const hiddenNamesFixture = `
+CREATE TABLE integration.payroll (id bigint PRIMARY KEY, salary integer);
+GRANT SELECT (id) ON integration.payroll TO authenticated;
+
+CREATE FUNCTION integration.raise_salary() RETURNS void LANGUAGE sql AS 'SELECT';
+REVOKE EXECUTE ON FUNCTION integration.raise_salary() FROM PUBLIC;
+`
+
+func TestNamesTheCallerCannotUseAreNeverSuggested(t *testing.T) {
+	client := newClient(t, hiddenNamesFixture)
+	tests := []struct {
+		name   string
+		role   string
+		method string
+		target string
+		status int
+	}{
+		{name: "table without any privilege", role: "anon", method: http.MethodGet, target: "/payrol", status: http.StatusNotFound},
+		{name: "function without EXECUTE", role: "authenticated", method: http.MethodPost, target: "/rpc/raise_salaries", status: http.StatusNotFound},
+		{name: "column without any privilege", role: "authenticated", method: http.MethodGet, target: "/payroll?select=salry", status: http.StatusBadRequest},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := client.as(test.role, alice)(test.method, test.target, `{}`)
+
+			assert.Equal(t, test.status, recorder.Code)
+			assert.NotContains(t, decodeError(t, recorder), "suggestion")
+		})
+	}
+}
+
+func TestAColumnTheCallerMayUseIsStillSuggested(t *testing.T) {
+	client := newClient(t, hiddenNamesFixture)
+
+	recorder := client.as("authenticated", alice)(http.MethodGet, "/payroll?select=idd", "")
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "id", decodeError(t, recorder)["suggestion"])
+}

@@ -64,17 +64,17 @@ func (handler *Handler) Routes() http.Handler {
 type statementBuilder func(table query.Table, parameters url.Values, body []byte, options query.Options) (query.Statement, error)
 
 // preparer looks up what a request targets in schema and builds the statement to run.
-type preparer func(request *http.Request, schema string, body []byte, options query.Options) (query.Statement, error)
+type preparer func(request *http.Request, role, schema string, body []byte, options query.Options) (query.Statement, error)
 
 // onTable looks the table of the path up in the catalog, then builds the statement with build.
 func (handler *Handler) onTable(build statementBuilder) preparer {
-	return func(request *http.Request, schema string, body []byte, options query.Options) (query.Statement, error) {
-		table, err := handler.database.Table(request.Context(), schema, request.PathValue("table"))
+	return func(request *http.Request, role, schema string, body []byte, options query.Options) (query.Statement, error) {
+		table, err := handler.database.Table(request.Context(), role, schema, request.PathValue("table"))
 		if err != nil {
 			return query.Statement{}, err
 		}
 		options.Related = func(name string) (query.Table, error) {
-			return handler.database.Table(request.Context(), schema, name)
+			return handler.database.Table(request.Context(), role, schema, name)
 		}
 		return build(table, request.URL.Query(), body, options)
 	}
@@ -164,8 +164,8 @@ func (handler *Handler) callReadOnly(writer http.ResponseWriter, request *http.R
 }
 
 func (handler *Handler) onFunction(readOnly bool) preparer {
-	return func(request *http.Request, schema string, body []byte, options query.Options) (query.Statement, error) {
-		versions, err := handler.database.Functions(request.Context(), schema, request.PathValue("function"))
+	return func(request *http.Request, role, schema string, body []byte, options query.Options) (query.Statement, error) {
+		versions, err := handler.database.Functions(request.Context(), role, schema, request.PathValue("function"))
 		if err != nil {
 			return query.Statement{}, err
 		}
@@ -206,7 +206,7 @@ func (handler *Handler) serve(writer http.ResponseWriter, request *http.Request,
 		}
 	}
 
-	statement, err := prepare(request, schema, body, options)
+	statement, err := prepare(request, caller.Role, schema, body, options)
 	if err != nil {
 		writePreparationError(writer, request, err)
 		return

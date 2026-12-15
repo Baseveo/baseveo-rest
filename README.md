@@ -37,7 +37,7 @@ Upsert: `POST` with `Prefer: resolution=merge-duplicates` updates, with the colu
 
 A read, or a call to a function that returns rows, answers `Content-Range`: the rows returned, counted from 0, then the total if it was requested (`0-19/134`, `0-19/*`, `*/0` when no row comes back). The status stays 200.
 
-The estimates of `count=planned` and `count=estimated` take RLS policies into account in the plan, but come from statistics on the whole table: a role can deduce an order of magnitude of its size. `count=exact` only counts visible rows.
+The estimates of `count=planned` and `count=estimated` take RLS policies into account in the plan, but come from statistics on the whole table: a role can deduce an order of magnitude of its size. Like a read, they need `SELECT` on the table. `count=exact` only counts visible rows.
 
 ### Parameters
 
@@ -117,7 +117,7 @@ Request errors:
 - `parameter`: the URL parameter involved, or `body`;
 - `position`: character of its value (or of the JSON body) where parsing failed, starting at 1;
 - `expected`: what was accepted at that point (operators, ordering modifiers, a function's versions);
-- `suggestion`: the closest existing name to an unknown column, argument, operator, table or function.
+- `suggestion`: the closest existing name to an unknown column, argument, operator, table or function. Only names the caller holds a privilege on are suggested: a table or column without any grant to the caller's role, or a function it may not execute, never appears.
 
 ```json
 {"error": "invalid_query", "reason": "unknown_operator", "message": "invalid query: unknown operator \"eqq\"",

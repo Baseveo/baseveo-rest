@@ -36,7 +36,7 @@ type fakeDatabase struct {
 	schemas []string
 }
 
-func (database *fakeDatabase) Table(_ context.Context, schema, name string) (query.Table, error) {
+func (database *fakeDatabase) Table(_ context.Context, _, schema, name string) (query.Table, error) {
 	database.schemas = append(database.schemas, schema)
 	if name != "todos" {
 		return query.Table{}, &tables.NotFoundError{Kind: tables.ErrTableNotFound, Suggestion: suggest.Closest(name, []string{"todos"})}
@@ -49,7 +49,7 @@ var addTodo = query.Function{Schema: "public", Name: "add_todo", Arguments: []qu
 // openTodos returns rows, which a call reads like a table.
 var openTodos = query.Function{Schema: "public", Name: "open_todos", ReturnsSet: true, Columns: todos.Columns}
 
-func (database *fakeDatabase) Functions(_ context.Context, schema, name string) ([]query.Function, error) {
+func (database *fakeDatabase) Functions(_ context.Context, _, schema, name string) ([]query.Function, error) {
 	database.schemas = append(database.schemas, schema)
 	switch name {
 	case "add_todo":

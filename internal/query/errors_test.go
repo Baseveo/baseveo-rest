@@ -101,6 +101,20 @@ func TestReadErrorsSayWhereTheQueryIsWrongAndWhatWouldFit(t *testing.T) {
 	}
 }
 
+func TestAColumnTheCallerCannotUseIsNeverSuggested(t *testing.T) {
+	accounts := query.Table{Schema: "public", Name: "accounts", Columns: []query.Column{
+		{Name: "id", Type: "bigint"},
+		{Name: "salary", Type: "integer", Inaccessible: true},
+	}}
+
+	_, err := query.BuildRead(accounts, parameters(t, "select=salry"), maxRows, query.Options{})
+
+	var queryError *query.Error
+	require.ErrorAs(t, err, &queryError)
+	assert.Equal(t, query.ReasonUnknownColumn, queryError.Reason)
+	assert.Empty(t, queryError.Suggestion)
+}
+
 func TestWriteErrorsSayWhereTheRequestIsWrong(t *testing.T) {
 	tests := []struct {
 		name     string

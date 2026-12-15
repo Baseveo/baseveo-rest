@@ -31,10 +31,12 @@ func NewDatabase(pool *pgxpool.Pool, statementTimeout time.Duration) *Database {
 }
 
 // Table reads the columns of a table or view of the API schema from the catalog. It is read on
-// every request, so schema changes apply at once.
-func (database *Database) Table(ctx context.Context, schema, name string) (query.Table, error) {
+// every request, so schema changes apply at once. role decides which columns and, for a missing
+// table, which other names may be suggested.
+func (database *Database) Table(ctx context.Context, role, schema, name string) (query.Table, error) {
 	rows, err := database.pool.Query(ctx, `
-		SELECT attribute.attname, format_type(attribute.atttypid, attribute.atttypmod)
+		SELECT attribute.attname, format_type(attribute.atttypid, attribute.atttypmod),
+		       NOT has_column_privilege($3, relation.oid, attribute.attnum, 'SELECT, INSERT, UPDATE, REFERENCES')
 		FROM pg_catalog.pg_class AS relation
 		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
 		JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = relation.oid
@@ -44,21 +46,21 @@ func (database *Database) Table(ctx context.Context, schema, name string) (query
 		  AND attribute.attnum > 0
 		  AND NOT attribute.attisdropped
 		ORDER BY attribute.attnum`,
-		schema, name,
+		schema, name, role,
 	)
 	if err != nil {
 		return query.Table{}, fmt.Errorf("read table columns: %w", err)
 	}
 	columns, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (query.Column, error) {
 		var column query.Column
-		err := row.Scan(&column.Name, &column.Type)
+		err := row.Scan(&column.Name, &column.Type, &column.Inaccessible)
 		return column, err
 	})
 	if err != nil {
 		return query.Table{}, fmt.Errorf("read table columns: %w", err)
 	}
 	if len(columns) == 0 {
-		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, schema, name)
+		return query.Table{}, database.notFound(ctx, tables.ErrTableNotFound, tableNamesQuery, role, schema, name)
 	}
 	table := query.Table{Schema: schema, Name: name, Columns: columns}
 	if err := database.readKeys(ctx, &table); err != nil {
