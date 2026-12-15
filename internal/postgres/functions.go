@@ -79,13 +79,13 @@ type functionRow struct {
 // Functions reads the versions of a function of the API schema from the catalog, on every
 // request like tables. Versions with an unnamed input are skipped, except a single one of a
 // type that takes the request body (query.UnnamedTypes).
-func (database *Database) Functions(ctx context.Context, schema, name string) ([]query.Function, error) {
+func (database *Database) Functions(ctx context.Context, role, schema, name string) ([]query.Function, error) {
 	versions, err := database.functionVersions(ctx, schema, &name, nil)
 	if err != nil {
 		return nil, err
 	}
 	if len(versions) == 0 {
-		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, schema, name)
+		return nil, database.notFound(ctx, tables.ErrFunctionNotFound, functionNamesQuery, role, schema, name)
 	}
 	return versions, nil
 }

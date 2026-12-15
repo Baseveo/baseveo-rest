@@ -80,7 +80,9 @@ func positionAfter(prefix string) int {
 func (table Table) closestColumn(name string) string {
 	names := make([]string, 0, len(table.Columns))
 	for _, column := range table.Columns {
-		names = append(names, column.Name)
+		if !column.Inaccessible {
+			names = append(names, column.Name)
+		}
 	}
 	return suggest.Closest(name, names)
 }

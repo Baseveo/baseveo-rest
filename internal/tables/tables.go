@@ -94,10 +94,11 @@ type Caller struct {
 // Database looks tables up and runs statements as a caller.
 type Database interface {
 	// Table describes a table or view of an exposed schema, or returns ErrTableNotFound.
-	Table(ctx context.Context, schema, name string) (query.Table, error)
+	// role decides which names may be suggested.
+	Table(ctx context.Context, role, schema, name string) (query.Table, error)
 	// Functions describes every callable version of a function of an exposed schema, or
-	// returns ErrFunctionNotFound.
-	Functions(ctx context.Context, schema, name string) ([]query.Function, error)
+	// returns ErrFunctionNotFound; role decides which names may be suggested.
+	Functions(ctx context.Context, role, schema, name string) ([]query.Function, error)
 	// Describe lists what role may use in schema, for the OpenAPI document.
 	Describe(ctx context.Context, role, schema string) (openapi.Catalog, error)
 	// Run executes the statement as the caller's role and returns its JSON result.

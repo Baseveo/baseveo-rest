@@ -161,24 +161,29 @@ func (database *Database) constraintColumns(ctx context.Context, schema, table, 
 	return columns, nil
 }
 
-// tableNamesQuery lists the relations rest can serve from a schema, as Table looks them up.
+// tableNamesQuery lists the relations rest can serve from a schema, as Table looks them up, that
+// role holds a privilege on, as describedTablesQuery counts them.
 const tableNamesQuery = `
 	SELECT relation.relname
 	FROM pg_catalog.pg_class AS relation
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-	WHERE namespace.nspname = $1 AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')`
+	WHERE namespace.nspname = $1 AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+	  AND (has_any_column_privilege($2, relation.oid, 'SELECT, INSERT, UPDATE') OR has_table_privilege($2, relation.oid, 'DELETE'))`
 
-// functionNamesQuery lists the plain functions of a schema, except VARIADIC "any" ones.
+// functionNamesQuery lists the plain functions of a schema, except VARIADIC "any" ones, that
+// role may execute.
 const functionNamesQuery = `
 	SELECT DISTINCT function_row.proname
 	FROM pg_catalog.pg_proc AS function_row
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = function_row.pronamespace
-	WHERE namespace.nspname = $1 AND function_row.prokind = 'f' AND function_row.provariadic <> 'pg_catalog."any"'::regtype::oid`
+	WHERE namespace.nspname = $1 AND function_row.prokind = 'f' AND function_row.provariadic <> 'pg_catalog."any"'::regtype::oid
+	  AND has_function_privilege($2, function_row.oid, 'EXECUTE')`
 
-// notFound reports a missing table or function with the closest existing name. Rest already
-// tells a missing name (404) from a forbidden one (403), so suggesting names reveals no more.
-func (database *Database) notFound(ctx context.Context, kind error, namesQuery, schema, name string) error {
-	rows, err := database.pool.Query(ctx, namesQuery, schema)
+// notFound reports a missing table or function with the closest name role holds a privilege on.
+// Names role cannot use are never suggested: the catalog is readable, but the API must not
+// point the caller at objects hidden from them.
+func (database *Database) notFound(ctx context.Context, kind error, namesQuery, role, schema, name string) error {
+	rows, err := database.pool.Query(ctx, namesQuery, schema, role)
 	if err != nil {
 		return fmt.Errorf("read names for a suggestion: %w", err)
 	}
