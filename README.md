@@ -179,6 +179,14 @@ To apply this to every function this role creates afterwards: `ALTER DEFAULT PRI
 
 A function runs with the caller's role, and therefore under RLS. A `SECURITY DEFINER` function runs with its owner's privileges and bypasses RLS: keep it for cases that require it, check the caller with `baseveo.user_id()` inside, and set its `search_path` (`SET search_path = ''` and qualified names).
 
+Never build SQL text from a function's arguments. The service connects as the database owner and switches to the caller's role only inside each request's transaction, so SQL assembled from client values runs in a session that can return to the owner's role, beyond every grant and policy. When a function needs dynamic SQL, pass values as parameters and quote identifiers, choosing them from a fixed list:
+
+```sql
+EXECUTE format('SELECT count(*) FROM %I WHERE owner = $1', table_name) USING baseveo.user_id();
+```
+
+Here `table_name` must first be checked against the tables the function allows: `%I` quotes a name, it does not limit which one.
+
 ## SQL interface
 
 From 1.0.0, what this section lists keeps working within a major version: policies and queries may rely on it. Anything else in the `rest` schema, and the `request.*` settings the service sets in each transaction, is internal and may change.
