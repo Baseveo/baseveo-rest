@@ -139,7 +139,7 @@ It only shows what the caller's role can use: a table if there is a privilege, e
 
 ## Making a table accessible
 
-At startup, the service creates the `anon`, `authenticated` and `service_role` roles, and the functions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` and `baseveo.app_metadata()` (the token's objects as `jsonb`, `{}` without a token), `baseveo.jwt()` (all the token's claims as `jsonb`, passed by the gateway in `X-Baseveo-Claims`), `baseveo.aal()` (`aal1` or `aal2`, `null` without a token) and `baseveo.is_anonymous()`. For example `USING (baseveo.aal() = 'aal2')` restricts a table to sessions verified by a second factor. A new table is only accessible to `service_role`; for the other roles, it must be granted and framed by policies:
+At startup, the service creates the `anon`, `authenticated` and `service_role` roles, and the functions `baseveo.user_id()`, `baseveo.role()`, `baseveo.user_metadata()` and `baseveo.app_metadata()` (the token's objects as `jsonb`, `{}` without a token), `baseveo.jwt()` (all the token's claims as `jsonb`, passed by the gateway in `X-Baseveo-Claims`), `baseveo.aal()` (`aal1` or `aal2`, `null` without a token) and `baseveo.is_anonymous()`. For example `USING (baseveo.aal() = 'aal2')` restricts a table to sessions verified by a second factor. A password sign-in gives an `aal1` session even to a user who has enrolled a factor, until they verify it: a table meant for those users must require `aal2` in its policies. A new table is only accessible to `service_role`; for the other roles, it must be granted and framed by policies:
 
 ```sql
 CREATE TABLE todos (
@@ -154,6 +154,8 @@ CREATE POLICY own_todos ON todos
     USING (owner = baseveo.user_id())
     WITH CHECK (owner = baseveo.user_id());
 ```
+
+Anonymous users have the `authenticated` role, like users who signed in: a policy that must keep them out checks `NOT baseveo.is_anonymous()`.
 
 Only `app_metadata`, which only `service_role` writes, is suitable for access decisions; the user writes `user_metadata` however they like. For example, to restrict a table to subscribers:
 
@@ -175,7 +177,7 @@ REVOKE EXECUTE ON FUNCTION add_todo(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION add_todo(text) TO authenticated;
 ```
 
-To apply this to every function this role creates afterwards: `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`.
+To apply this to every function this role creates afterwards: `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`. Helper functions that clients should not call belong in a schema that is not exposed (not in `DB_SCHEMAS`).
 
 A function runs with the caller's role, and therefore under RLS. A `SECURITY DEFINER` function runs with its owner's privileges and bypasses RLS: keep it for cases that require it, check the caller with `baseveo.user_id()` inside, and set its `search_path` (`SET search_path = ''` and qualified names).
 
