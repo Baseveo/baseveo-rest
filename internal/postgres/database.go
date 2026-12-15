@@ -70,7 +70,9 @@ func (database *Database) Table(ctx context.Context, role, schema, name string) 
 }
 
 // keysQuery lists the primary and unique keys of a table, columns in key order. Partial and
-// expression indexes are left out: they do not make a set of columns unique.
+// expression indexes are left out: they do not make a set of columns unique. The table is
+// found by name in the catalog, not with a regclass cast, which needs USAGE on the schema: the
+// login role the service connects as holds none, only the request roles do.
 const keysQuery = `
 	SELECT index.indisprimary,
 	       ARRAY(SELECT attribute.attname
@@ -78,7 +80,11 @@ const keysQuery = `
 	             JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = index.indrelid AND attribute.attnum = key.number
 	             ORDER BY key.position)
 	FROM pg_catalog.pg_index AS index
-	WHERE index.indrelid = (quote_ident($1) || '.' || quote_ident($2))::regclass
+	WHERE index.indrelid = (
+	    SELECT relation.oid
+	    FROM pg_catalog.pg_class AS relation
+	    JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+	    WHERE namespace.nspname = $1 AND relation.relname = $2)
 	  AND index.indisunique AND index.indpred IS NULL AND index.indexprs IS NULL
 	ORDER BY NOT index.indisprimary, index.indexrelid`
 

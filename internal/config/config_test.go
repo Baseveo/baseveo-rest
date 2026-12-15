@@ -20,12 +20,15 @@ func environment(values map[string]string) func(string) (string, bool) {
 }
 
 func TestLoadAppliesDefaults(t *testing.T) {
-	settings, err := config.Load(environment(map[string]string{"DATABASE_URL": "postgres://localhost/baseveo", "GATEWAY_SECRET": gatewaySecret}))
+	settings, err := config.Load(environment(map[string]string{
+		"DATABASE_URL": "postgres://authenticator@localhost/baseveo", "OWNER_DATABASE_URL": "postgres://owner@localhost/baseveo", "GATEWAY_SECRET": gatewaySecret,
+	}))
 
 	require.NoError(t, err)
 	assert.Equal(t, config.Config{
 		Port:             "8002",
-		DatabaseURL:      "postgres://localhost/baseveo",
+		DatabaseURL:      "postgres://authenticator@localhost/baseveo",
+		OwnerDatabaseURL: "postgres://owner@localhost/baseveo",
 		GatewaySecret:    gatewaySecret,
 		Schemas:          []string{"public"},
 		MaxRows:          1000,
@@ -40,6 +43,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		expectedProblem string
 	}{
 		{name: "missing database URL", values: map[string]string{}, expectedProblem: "DATABASE_URL is required"},
+		{name: "missing owner database URL", values: map[string]string{"DATABASE_URL": "postgres://x"}, expectedProblem: "OWNER_DATABASE_URL is required"},
 		{name: "missing gateway secret", values: map[string]string{"DATABASE_URL": "postgres://x"}, expectedProblem: "GATEWAY_SECRET must be at least 32 bytes"},
 		{name: "short gateway secret", values: map[string]string{"DATABASE_URL": "postgres://x", "GATEWAY_SECRET": "short"}, expectedProblem: "GATEWAY_SECRET must be at least 32 bytes"},
 		{name: "internal schema exposed", values: map[string]string{"DATABASE_URL": "postgres://x", "DB_SCHEMA": "auth"}, expectedProblem: `internal schema "auth"`},
@@ -72,7 +76,7 @@ func TestLoadReadsTheExposedSchemas(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			test.values["DATABASE_URL"], test.values["GATEWAY_SECRET"] = "postgres://x", gatewaySecret
+			test.values["DATABASE_URL"], test.values["OWNER_DATABASE_URL"], test.values["GATEWAY_SECRET"] = "postgres://x", "postgres://y", gatewaySecret
 
 			settings, err := config.Load(environment(test.values))
 

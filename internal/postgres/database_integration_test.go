@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/baseveo/baseveo-go/callerrole"
 	"github.com/baseveo/baseveo-rest/internal/postgres"
 	"github.com/baseveo/baseveo-rest/internal/tables"
 )
@@ -82,8 +83,38 @@ func newClient(t *testing.T, extraFixtures ...string) client {
 		require.NoError(t, err)
 	}
 
-	router := tables.NewHandler(postgres.NewDatabase(pool, 2*time.Second), []string{"integration", "integration_other"}, 100).Routes()
+	router := tables.NewHandler(postgres.NewDatabase(loginPool(t, pool), 2*time.Second), []string{"integration", "integration_other"}, 100).Routes()
 	return client{t: t, router: router}
+}
+
+const (
+	testLoginRole     = "rest_tests_login"
+	testLoginPassword = "rest-tests-login-password"
+)
+
+// loginPool connects as a login role that can reach nothing but the three request roles, as
+// the service does in production, after creating it with the superuser pool.
+func loginPool(t *testing.T, superuserPool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	_, err := superuserPool.Exec(t.Context(), `
+		DO $$
+		BEGIN
+			IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '`+testLoginRole+`') THEN
+				CREATE ROLE `+testLoginRole+` LOGIN NOINHERIT PASSWORD '`+testLoginPassword+`';
+			END IF;
+		END
+		$$;
+		GRANT anon, authenticated, service_role TO `+testLoginRole)
+	require.NoError(t, err)
+
+	settings := superuserPool.Config().Copy()
+	settings.ConnConfig.User = testLoginRole
+	settings.ConnConfig.Password = testLoginPassword
+	pool, err := pgxpool.NewWithConfig(t.Context(), settings)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	require.NoError(t, callerrole.CheckLoginRole(t.Context(), pool))
+	return pool
 }
 
 func (client client) as(role, userID string) func(method, target, body string) *httptest.ResponseRecorder {

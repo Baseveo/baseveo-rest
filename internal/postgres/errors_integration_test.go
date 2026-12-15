@@ -192,3 +192,40 @@ func TestAColumnTheCallerMayUseIsStillSuggested(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	assert.Equal(t, "id", decodeError(t, recorder)["suggestion"])
 }
+
+// resetRoleFixture is a project's function that leaves the caller's role: it returns to the
+// login role requests run from, which cannot read what only the owner may.
+const resetRoleFixture = `
+CREATE TABLE integration.owner_secrets (value text);
+INSERT INTO integration.owner_secrets VALUES ('owner only');
+
+CREATE FUNCTION integration.role_after_reset() RETURNS text LANGUAGE plpgsql AS $$
+    BEGIN
+        RESET ROLE;
+        RETURN current_user;
+    END $$;
+CREATE FUNCTION integration.secret_after_reset() RETURNS text LANGUAGE plpgsql AS $$
+    BEGIN
+        RESET ROLE;
+        RETURN (SELECT value FROM integration.owner_secrets LIMIT 1);
+    END $$;
+GRANT EXECUTE ON FUNCTION integration.role_after_reset(), integration.secret_after_reset() TO anon;
+`
+
+func TestResetRoleInAFunctionReturnsToTheLoginRoleOnly(t *testing.T) {
+	client := newClient(t, resetRoleFixture)
+
+	recorder := client.as("anon", "")(http.MethodPost, "/rpc/role_after_reset", `{}`)
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.JSONEq(t, `"`+testLoginRole+`"`, recorder.Body.String())
+}
+
+func TestResetRoleInAFunctionCannotReadWhatOnlyTheOwnerMay(t *testing.T) {
+	client := newClient(t, resetRoleFixture)
+
+	recorder := client.as("anon", "")(http.MethodPost, "/rpc/secret_after_reset", `{}`)
+
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), "owner only")
+}
