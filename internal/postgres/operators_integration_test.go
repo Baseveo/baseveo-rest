@@ -32,26 +32,26 @@ func TestNewOperatorsSelectTheExpectedRows(t *testing.T) {
 	tests := []struct {
 		name        string
 		filter      string
-		expectedIDs []float64
+		expectedIDs []string
 	}{
-		{name: "array contains", filter: "tags=cs.{cat,pet}", expectedIDs: []float64{1}},
-		{name: "array overlaps", filter: "tags=ov.{dog,cat}", expectedIDs: []float64{1, 2, 3}},
-		{name: "array contained in", filter: "tags=cd.{cat,pet,fish}", expectedIDs: []float64{1, 3}},
-		{name: "range overlaps", filter: "period=ov.[2026-01-15,2026-02-15)", expectedIDs: []float64{1, 2}},
-		{name: "range strictly right of", filter: "period=sr.[2026-01-01,2026-02-01)", expectedIDs: []float64{2, 3}},
-		{name: "range adjacent", filter: "period=adj.[2026-02-01,2026-03-01)", expectedIDs: []float64{1, 3}},
-		{name: "jsonb contains", filter: `data=cs.{"name":"Rex"}`, expectedIDs: []float64{2}},
-		{name: "full text", filter: "body=fts.cat", expectedIDs: []float64{1}},
-		{name: "web search in French", filter: "body=wfts(french).chat noir", expectedIDs: []float64{3}},
-		{name: "phrase", filter: "body=phfts(english).black cat", expectedIDs: []float64{1}},
-		{name: "regular expression", filter: "body=imatch.^(the|le) ", expectedIDs: []float64{1, 3}},
-		{name: "distinct from", filter: "id=isdistinct.1", expectedIDs: []float64{2, 3}},
-		{name: "equal to any", filter: "id=eq(any).{1,3}", expectedIDs: []float64{1, 3}},
-		{name: "like all", filter: "body=ilike(all).{*cat*,*black*}", expectedIDs: []float64{1}},
-		{name: "JSON path as text", filter: "data->>name=eq.Rex", expectedIDs: []float64{2}},
-		{name: "JSON path as number", filter: "data->age=gte.3", expectedIDs: []float64{1, 2}},
-		{name: "JSON path through an array", filter: "data->items->0->>sku=eq.A1", expectedIDs: []float64{1}},
-		{name: "JSON path in or", filter: "or=(data->>name.eq.Tom,data->>name.eq.Minou)", expectedIDs: []float64{1, 3}},
+		{name: "array contains", filter: "tags=cs.{cat,pet}", expectedIDs: []string{"1"}},
+		{name: "array overlaps", filter: "tags=ov.{dog,cat}", expectedIDs: []string{"1", "2", "3"}},
+		{name: "array contained in", filter: "tags=cd.{cat,pet,fish}", expectedIDs: []string{"1", "3"}},
+		{name: "range overlaps", filter: "period=ov.[2026-01-15,2026-02-15)", expectedIDs: []string{"1", "2"}},
+		{name: "range strictly right of", filter: "period=sr.[2026-01-01,2026-02-01)", expectedIDs: []string{"2", "3"}},
+		{name: "range adjacent", filter: "period=adj.[2026-02-01,2026-03-01)", expectedIDs: []string{"1", "3"}},
+		{name: "jsonb contains", filter: `data=cs.{"name":"Rex"}`, expectedIDs: []string{"2"}},
+		{name: "full text", filter: "body=fts.cat", expectedIDs: []string{"1"}},
+		{name: "web search in French", filter: "body=wfts(french).chat noir", expectedIDs: []string{"3"}},
+		{name: "phrase", filter: "body=phfts(english).black cat", expectedIDs: []string{"1"}},
+		{name: "regular expression", filter: "body=imatch.^(the|le) ", expectedIDs: []string{"1", "3"}},
+		{name: "distinct from", filter: "id=isdistinct.1", expectedIDs: []string{"2", "3"}},
+		{name: "equal to any", filter: "id=eq(any).{1,3}", expectedIDs: []string{"1", "3"}},
+		{name: "like all", filter: "body=ilike(all).{*cat*,*black*}", expectedIDs: []string{"1"}},
+		{name: "JSON path as text", filter: "data->>name=eq.Rex", expectedIDs: []string{"2"}},
+		{name: "JSON path as number", filter: "data->age=gte.3", expectedIDs: []string{"1", "2"}},
+		{name: "JSON path through an array", filter: "data->items->0->>sku=eq.A1", expectedIDs: []string{"1"}},
+		{name: "JSON path in or", filter: "or=(data->>name.eq.Tom,data->>name.eq.Minou)", expectedIDs: []string{"1", "3"}},
 	}
 	client := newClient(t, articlesFixture)
 	read := client.as(tables.RoleAnon, "")
@@ -63,9 +63,10 @@ func TestNewOperatorsSelectTheExpectedRows(t *testing.T) {
 			recorder := read(http.MethodGet, "/articles?select=id&order=id&"+url.QueryEscape(name)+"="+url.QueryEscape(value), "")
 
 			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-			var ids []float64
+			// The key is a bigint, which the service writes as a string.
+			var ids []string
 			for _, row := range rows(t, recorder) {
-				ids = append(ids, row["id"].(float64))
+				ids = append(ids, row["id"].(string))
 			}
 			assert.Equal(t, test.expectedIDs, ids)
 		})
@@ -84,19 +85,19 @@ INSERT INTO integration.labels VALUES
 	tests := []struct {
 		name        string
 		filter      string
-		expectedIDs []float64
+		expectedIDs []string
 	}{
-		{name: "quotes in a list", filter: `title=in.("say \"hi\"",plain)`, expectedIDs: []float64{1, 2}},
-		{name: "backslash in a list", filter: `title=in.("a\\b")`, expectedIDs: []float64{8}},
-		{name: "quotes in a group", filter: `or=(title.eq."a \"b\"",title.eq.plain)`, expectedIDs: []float64{2, 9}},
-		{name: "literal star", filter: `title=like.*\**`, expectedIDs: []float64{3}},
-		{name: "literal percent", filter: "title=like.100%", expectedIDs: []float64{4}},
-		{name: "literal underscore", filter: "title=ilike.A_C", expectedIDs: []float64{6}},
-		{name: "literal backslash", filter: `title=like.a\\*`, expectedIDs: []float64{8}},
-		{name: "any of a list", filter: `title=like(any).{"*\\**",100%}`, expectedIDs: []float64{3, 4}},
-		{name: "all of a list", filter: `title=like(all).{a*,*_*}`, expectedIDs: []float64{6}},
-		{name: "any of a list, without case", filter: `title=ilike(any).{A_C,"SAY \"HI\""}`, expectedIDs: []float64{1, 6}},
-		{name: "all of a list, without case", filter: `title=ilike(all).{"A\\\\*",*B}`, expectedIDs: []float64{8}},
+		{name: "quotes in a list", filter: `title=in.("say \"hi\"",plain)`, expectedIDs: []string{"1", "2"}},
+		{name: "backslash in a list", filter: `title=in.("a\\b")`, expectedIDs: []string{"8"}},
+		{name: "quotes in a group", filter: `or=(title.eq."a \"b\"",title.eq.plain)`, expectedIDs: []string{"2", "9"}},
+		{name: "literal star", filter: `title=like.*\**`, expectedIDs: []string{"3"}},
+		{name: "literal percent", filter: "title=like.100%", expectedIDs: []string{"4"}},
+		{name: "literal underscore", filter: "title=ilike.A_C", expectedIDs: []string{"6"}},
+		{name: "literal backslash", filter: `title=like.a\\*`, expectedIDs: []string{"8"}},
+		{name: "any of a list", filter: `title=like(any).{"*\\**",100%}`, expectedIDs: []string{"3", "4"}},
+		{name: "all of a list", filter: `title=like(all).{a*,*_*}`, expectedIDs: []string{"6"}},
+		{name: "any of a list, without case", filter: `title=ilike(any).{A_C,"SAY \"HI\""}`, expectedIDs: []string{"1", "6"}},
+		{name: "all of a list, without case", filter: `title=ilike(all).{"A\\\\*",*B}`, expectedIDs: []string{"8"}},
 	}
 	read := newClient(t, fixture).as(tables.RoleAnon, "")
 
@@ -108,9 +109,10 @@ INSERT INTO integration.labels VALUES
 				recorder := read(http.MethodGet, relation+"?select=id&order=id&"+name+"="+url.QueryEscape(value), "")
 
 				require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-				var ids []float64
+				// The key is a bigint, which the service writes as a string.
+				var ids []string
 				for _, row := range rows(t, recorder) {
-					ids = append(ids, row["id"].(float64))
+					ids = append(ids, row["id"].(string))
 				}
 				assert.Equal(t, test.expectedIDs, ids)
 			})

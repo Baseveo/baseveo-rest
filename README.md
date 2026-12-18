@@ -64,6 +64,12 @@ PATCH /rest/v1/todos?id=eq.4     {"done":true}
 
 In a bulk insert, a column absent from one row takes its default value, even if other rows set it.
 
+### Numbers
+
+`numeric` (and `decimal`) and `bigint` (`int8`) values are written as JSON strings: `{"amount": "1000.10", "id": "9007199254740993"}`. A JSON number is read as a 64-bit float by JavaScript and most JSON libraries, which rounds `0.1 + 0.2`, changes amounts of money and makes two `bigint` keys above 2^53 equal. The string is Postgres's own text form, so `numeric(14,2)` keeps its trailing zeros (`"1000.00"`). This holds wherever a value leaves the service: columns read with or without `select` (`*` included), domains over these types, arrays (`["1.50", null]`), views, embedded relations, rows sent back by a write, a cast in `select` (`data->>price::numeric`) and the results of functions. `null` stays `null`. `smallint`, `integer`, `real` and `double precision` stay JSON numbers, and the content of `json` and `jsonb` columns is never rewritten.
+
+Writes and filters take either form: `{"amount": "0.10"}` and `{"amount": 0.10}` both store 0.10, and `amount=eq.0.10` filters as before. Filters and `order` compare numbers, not text: `order=amount.desc` puts `"10.00"` before `"9.00"`. Send amounts as strings: a JSON number has already been rounded by the time it reaches the service. The OpenAPI description gives `numeric` as `{"type": "string", "format": "decimal"}` and `bigint` as a string of digits with an optional minus sign.
+
 ### Functions
 
 `POST /rpc/add_todo` with `{"title": "milk"}` calls `add_todo(title => 'milk')`. Arguments are passed by name and converted to the declared type by Postgres; an absent argument takes its default value. When a function has several versions, the version called is the one whose argument names match exactly those sent (arguments with a default are optional).

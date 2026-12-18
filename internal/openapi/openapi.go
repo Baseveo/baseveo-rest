@@ -35,7 +35,9 @@ type Table struct {
 type Column struct {
 	Name string
 	// Type is the SQL type as format_type prints it.
-	Type        string
+	Type string
+	// ExactType is set for exact numbers, written as JSON strings: see query.Column.ExactType.
+	ExactType   string
 	Nullable    bool
 	Description string
 	// Default is the SQL expression of the default, if any. HasDefault is also set for an
@@ -85,7 +87,7 @@ func rowSchema(table Table) object {
 	properties := object{}
 	required := []string{}
 	for _, column := range table.Columns {
-		property := typeSchema(column.Type)
+		property := valueSchema(column.Type, column.ExactType)
 		if column.Nullable {
 			property = object{"anyOf": []object{property, {"type": "null"}}}
 		}
@@ -113,16 +115,31 @@ func rowSchema(table Table) object {
 	return schema
 }
 
-// typeSchema maps a SQL type to the JSON Schema of its JSON value, as Postgres's to_json writes it.
+// valueSchema is typeSchema for a value whose exact number type, through domains, the catalog
+// gives as exactType: a domain over numeric is written as a string too.
+func valueSchema(sqlType, exactType string) object {
+	if exactType != "" {
+		return typeSchema(exactType)
+	}
+	return typeSchema(sqlType)
+}
+
+// typeSchema maps a SQL type to the JSON Schema of its JSON value as the service writes it:
+// as Postgres's to_json does, except for exact numbers, written as strings so that no client
+// reads them as floating point numbers.
 func typeSchema(sqlType string) object {
 	if element, isArray := strings.CutSuffix(sqlType, "[]"); isArray {
 		return object{"type": "array", "items": typeSchema(element)}
 	}
 	base, _, _ := strings.Cut(sqlType, "(")
 	switch strings.TrimSpace(base) {
-	case "smallint", "integer", "bigint":
+	case "smallint", "integer":
 		return object{"type": "integer"}
-	case "real", "double precision", "numeric":
+	case "bigint":
+		return object{"type": "string", "pattern": "^-?[0-9]+$"}
+	case "numeric":
+		return object{"type": "string", "format": "decimal"}
+	case "real", "double precision":
 		return object{"type": "number"}
 	case "boolean":
 		return object{"type": "boolean"}
@@ -284,14 +301,20 @@ func resultSchema(function query.Function) object {
 		return object{"type": "null"}
 	}
 	if len(function.Columns) == 0 {
-		if function.ReturnsSet {
+		if function.ExactType == "" && function.ReturnsSet {
 			return object{"type": "array"}
 		}
-		return object{}
+		if function.ExactType == "" {
+			return object{}
+		}
+		if function.ReturnsSet {
+			return object{"type": "array", "items": typeSchema(function.ExactType)}
+		}
+		return typeSchema(function.ExactType)
 	}
 	properties := object{}
 	for _, column := range function.Columns {
-		properties[column.Name] = typeSchema(column.Type)
+		properties[column.Name] = valueSchema(column.Type, column.ExactType)
 	}
 	row := object{"type": "object", "properties": properties}
 	if function.ReturnsSet {

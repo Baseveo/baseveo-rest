@@ -154,7 +154,7 @@ func TestRowsOfAFunctionAreReadLikeATable(t *testing.T) {
 	assert.Equal(t,
 		`SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT "title" `+
 			`FROM (SELECT result.* FROM json_to_record($1::json) AS arguments("term" text) CROSS JOIN LATERAL "public"."search_todos"("term" => arguments."term") AS result) AS "search_todos" `+
-			`WHERE "id" > CAST($2::text AS bigint) ORDER BY "id" DESC LIMIT $3 OFFSET $4) AS selected`,
+			`WHERE "id" > CAST($2::text AS bigint) ORDER BY "search_todos"."id" DESC LIMIT $3 OFFSET $4) AS selected`,
 		statement.SQL)
 	assert.Equal(t, []any{`{"term":"milk"}`, "3", 2, 0}, statement.Arguments)
 }

@@ -36,7 +36,8 @@ func NewDatabase(pool *pgxpool.Pool, statementTimeout time.Duration) *Database {
 func (database *Database) Table(ctx context.Context, role, schema, name string) (query.Table, error) {
 	rows, err := database.pool.Query(ctx, `
 		SELECT attribute.attname, format_type(attribute.atttypid, attribute.atttypmod),
-		       NOT has_column_privilege($3, relation.oid, attribute.attnum, 'SELECT, INSERT, UPDATE, REFERENCES')
+		       NOT has_column_privilege($3, relation.oid, attribute.attnum, 'SELECT, INSERT, UPDATE, REFERENCES'),
+		       `+exactTypeSQL("attribute.atttypid")+`
 		FROM pg_catalog.pg_class AS relation
 		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
 		JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid = relation.oid
@@ -53,7 +54,7 @@ func (database *Database) Table(ctx context.Context, role, schema, name string) 
 	}
 	columns, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (query.Column, error) {
 		var column query.Column
-		err := row.Scan(&column.Name, &column.Type, &column.Inaccessible)
+		err := row.Scan(&column.Name, &column.Type, &column.Inaccessible, &column.ExactType)
 		return column, err
 	})
 	if err != nil {

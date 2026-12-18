@@ -28,6 +28,9 @@ type Function struct {
 	Arguments   []Argument
 	ReturnsSet  bool
 	ReturnsVoid bool
+	// ExactType is set when the function returns a single value, or a set of them, of exact
+	// numbers: numeric, bigint, numeric[] or bigint[], as for Column.ExactType.
+	ExactType string
 	// Columns are those of the rows the function returns, when it returns rows of a table,
 	// a composite type, or several OUT or TABLE columns; empty for a single value.
 	Columns []Column
@@ -233,13 +236,21 @@ func finishCall(request CallRequest, function Function, filters url.Values, from
 	if err != nil {
 		return Statement{}, err
 	}
+	result := "result"
+	if function.ExactType != "" {
+		result = exactAsText(result, function.ExactType)
+	}
 	switch {
 	case function.ReturnsSet:
-		statement.sql = "SELECT coalesce(json_agg(result), '[]'::json)::text FROM " + source
+		statement.sql = "SELECT coalesce(json_agg(" + result + "), '[]'::json)::text FROM " + source
 	case function.ReturnsVoid:
 		statement.sql = "SELECT 'null' FROM " + source
+	case slices.ContainsFunc(function.Columns, func(column Column) bool { return column.ExactType != "" }):
+		// One row whose exact numbers are written as text: it is rebuilt from its columns.
+		columns := everyColumn(Table{Columns: function.Columns}, "result")
+		statement.sql = `SELECT coalesce(to_json("exact"), 'null'::json)::text FROM (SELECT ` + strings.Join(columns, ", ") + " FROM " + source + `) AS "exact"`
 	default:
-		statement.sql = "SELECT coalesce(to_json(result), 'null'::json)::text FROM " + source
+		statement.sql = "SELECT coalesce(to_json(" + result + "), 'null'::json)::text FROM " + source
 	}
 	built := statement.build()
 	built.ReadOnly = request.ReadOnly
