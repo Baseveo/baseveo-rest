@@ -17,7 +17,7 @@ import (
 // every argument, OUT and TABLE columns included, and the attributes of a composite return
 // type: the columns of the rows the function returns. Without $2 it lists every function of the
 // schema; with $3 only those that role may execute.
-const functionsQuery = `
+var functionsQuery = `
 SELECT function.proname::text,
        function.proretset,
        function.prorettype = 'pg_catalog.void'::regtype::oid,
@@ -36,6 +36,11 @@ SELECT function.proname::text,
            ORDER BY argument.position
        ),
        ARRAY(
+           SELECT ` + exactTypeSQL("argument.type") + `
+           FROM unnest(coalesce(function.proallargtypes, function.proargtypes::oid[])) WITH ORDINALITY AS argument(type, position)
+           ORDER BY argument.position
+       ),
+       ARRAY(
            SELECT attribute.attname::text
            FROM pg_catalog.pg_attribute AS attribute
            WHERE attribute.attrelid = return_type.typrelid AND attribute.attnum > 0 AND NOT attribute.attisdropped
@@ -47,6 +52,13 @@ SELECT function.proname::text,
            WHERE attribute.attrelid = return_type.typrelid AND attribute.attnum > 0 AND NOT attribute.attisdropped
            ORDER BY attribute.attnum
        ),
+       ARRAY(
+           SELECT ` + exactTypeSQL("attribute.atttypid") + `
+           FROM pg_catalog.pg_attribute AS attribute
+           WHERE attribute.attrelid = return_type.typrelid AND attribute.attnum > 0 AND NOT attribute.attisdropped
+           ORDER BY attribute.attnum
+       ),
+       ` + exactTypeSQL("function.prorettype") + `,
        function.pronargdefaults
 FROM pg_catalog.pg_proc AS function
 JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = function.pronamespace
@@ -73,7 +85,12 @@ type functionRow struct {
 	allTypes       []string
 	attributes     []string
 	attributeTypes []string
-	defaultsCount  int16
+	// allExactTypes and attributeExactTypes give the query.Column.ExactType of allTypes and
+	// attributeTypes; exactType that of the value returned, for a function returning one.
+	allExactTypes       []string
+	attributeExactTypes []string
+	exactType           string
+	defaultsCount       int16
 }
 
 // Functions reads the versions of a function of the API schema from the catalog, on every
@@ -100,7 +117,8 @@ func (database *Database) functionVersions(ctx context.Context, schema string, n
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (functionRow, error) {
 		var function functionRow
 		err := row.Scan(&function.name, &function.returnsSet, &function.returnsVoid, &function.returnsRecord, &function.variadic, &function.names, &function.modes,
-			&function.types, &function.allTypes, &function.attributes, &function.attributeTypes, &function.defaultsCount)
+			&function.types, &function.allTypes, &function.allExactTypes, &function.attributes, &function.attributeTypes,
+			&function.attributeExactTypes, &function.exactType, &function.defaultsCount)
 		return function, err
 	})
 	if err != nil {
@@ -119,6 +137,7 @@ func (database *Database) functionVersions(ctx context.Context, schema string, n
 			Arguments:   arguments,
 			ReturnsSet:  row.returnsSet,
 			ReturnsVoid: row.returnsVoid,
+			ExactType:   row.exactType,
 			Columns:     resultColumns(row),
 			Variadic:    row.variadic,
 			Unnamed:     unnamed,
@@ -172,13 +191,13 @@ func resultColumns(row functionRow) []query.Column {
 	if row.returnsRecord {
 		for index, mode := range row.modes {
 			if (mode == "o" || mode == "b" || mode == "t") && index < len(row.names) && index < len(row.allTypes) {
-				columns = append(columns, query.Column{Name: row.names[index], Type: row.allTypes[index]})
+				columns = append(columns, query.Column{Name: row.names[index], Type: row.allTypes[index], ExactType: row.allExactTypes[index]})
 			}
 		}
 		return columns
 	}
 	for index, name := range row.attributes {
-		columns = append(columns, query.Column{Name: name, Type: row.attributeTypes[index]})
+		columns = append(columns, query.Column{Name: name, Type: row.attributeTypes[index], ExactType: row.attributeExactTypes[index]})
 	}
 	return columns
 }

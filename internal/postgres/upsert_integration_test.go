@@ -55,7 +55,7 @@ func TestAnUpsertCanMatchRowsOnAnotherUniqueColumn(t *testing.T) {
 	recorder := merge(http.MethodPost, "/members?on_conflict=email&select=id,name", `{"email":"a@example.com","name":"Alice"}`)
 
 	assert.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
-	assert.JSONEq(t, `[{"id":1,"name":"Alice"}]`, recorder.Body.String())
+	assert.JSONEq(t, `[{"id":"1","name":"Alice"}]`, recorder.Body.String())
 }
 
 func TestUpsertMistakesAreTheClientsToFix(t *testing.T) {

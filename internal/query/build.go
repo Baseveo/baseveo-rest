@@ -38,7 +38,9 @@ func BuildRead(table Table, parameters url.Values, maxRows int, options Options)
 	if err != nil {
 		return Statement{}, err
 	}
-	order, err := orderBy(table, "", parameters.Get("order"))
+	// Qualified, so that the order reads the column, not the output of the same name: an exact
+	// number is written as text, which would sort "10.00" before "9.00".
+	order, err := orderBy(table, table.identifier(), parameters.Get("order"))
 	if err != nil {
 		return Statement{}, err
 	}

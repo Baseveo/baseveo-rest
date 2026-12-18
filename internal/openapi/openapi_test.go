@@ -46,7 +46,7 @@ func TestARowSchemaDescribesColumnsTypesAndWhatAnInsertNeeds(t *testing.T) {
 		"description": "Things to do.",
 		"required": ["title"],
 		"properties": {
-			"id": {"type": "integer", "description": "Primary key. SQL type: bigint."},
+			"id": {"type": "string", "pattern": "^-?[0-9]+$", "description": "Primary key. SQL type: bigint."},
 			"title": {"type": "string", "description": "What to do. SQL type: text."},
 			"done": {"type": "boolean", "description": "Default: false. SQL type: boolean."},
 			"due": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}], "description": "SQL type: timestamp with time zone."},
@@ -83,7 +83,7 @@ func TestFunctionsAreDescribedWithTheirArgumentsAndResult(t *testing.T) {
 			"properties": {"term": {"type": "string"}, "limit": {"type": "integer"}}
 		}}}},
 		"responses": {"200": {"description": "The result of the function.", "content": {"application/json": {"schema": {
-			"type": "array", "items": {"type": "object", "properties": {"id": {"type": "integer"}}}
+			"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string", "pattern": "^-?[0-9]+$"}}}
 		}}}}}
 	}`, string(post))
 }

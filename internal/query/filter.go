@@ -75,6 +75,8 @@ type target struct {
 	sqlType string
 	// last is the last key of a JSON path, or the column name: the default output name.
 	last string
+	// exactType is the column's Column.ExactType when the target is the whole column.
+	exactType string
 }
 
 // resolveTarget reads a column name, possibly followed by a JSON path such as data->tags->0
@@ -83,7 +85,7 @@ type target struct {
 // which bind nothing, read paths the same way as filters.
 func resolveTarget(table Table, qualifier, name, parameter string) (target, error) {
 	if column, found := table.column(name); found {
-		return target{name: name, sql: columnReference(qualifier, name), sqlType: column.Type, last: name}, nil
+		return target{name: name, sql: columnReference(qualifier, name), sqlType: column.Type, last: name, exactType: column.ExactType}, nil
 	}
 	columnName, path, hasPath := strings.Cut(name, "->")
 	column, found := table.column(columnName)

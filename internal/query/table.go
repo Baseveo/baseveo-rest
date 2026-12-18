@@ -16,6 +16,10 @@ type Column struct {
 	Name string
 	// Type is the SQL type as format_type prints it, for example "integer" or "character varying(80)".
 	Type string
+	// ExactType is set for a column of exact numbers, read through domains: numeric or bigint, or
+	// numeric[] or bigint[] for their arrays. The response writes their values as JSON strings,
+	// which JavaScript cannot round as it rounds numbers. Empty for every other type.
+	ExactType string
 	// Inaccessible marks a column the caller holds no privilege on. It stays known, so that
 	// Postgres refuses its use with a permission error, but it is never suggested for a
 	// mistyped name: that would tell the caller about columns hidden from them.

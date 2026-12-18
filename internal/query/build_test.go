@@ -102,7 +102,7 @@ func TestBuildReadTranslatesTheQueryString(t *testing.T) {
 		{
 			name:              "order with modifiers, limit and offset",
 			rawQuery:          "order=Due Date.desc.nullslast,id&limit=10&offset=20",
-			expectedSQL:       `SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT * FROM "public"."todos" ORDER BY "Due Date" DESC NULLS LAST, "id" LIMIT $1 OFFSET $2) AS selected`,
+			expectedSQL:       `SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT * FROM "public"."todos" ORDER BY "public"."todos"."Due Date" DESC NULLS LAST, "public"."todos"."id" LIMIT $1 OFFSET $2) AS selected`,
 			expectedArguments: []any{10, 20},
 		},
 		{

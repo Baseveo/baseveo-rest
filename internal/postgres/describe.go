@@ -34,10 +34,11 @@ WHERE namespace.nspname = $1
 ORDER BY relation.relname`
 
 // describedColumnsQuery lists the columns of the tables of a schema that role holds a privilege on.
-const describedColumnsQuery = `
+var describedColumnsQuery = `
 SELECT relation.relname::text,
        attribute.attname::text,
        format_type(attribute.atttypid, attribute.atttypmod),
+       ` + exactTypeSQL("attribute.atttypid") + `,
        NOT attribute.attnotnull,
        coalesce(col_description(relation.oid, attribute.attnum), ''),
        coalesce(pg_get_expr(column_default.adbin, column_default.adrelid), ''),
@@ -78,7 +79,7 @@ func (database *Database) Describe(ctx context.Context, role, schema string) (op
 	columns := map[string][]openapi.Column{}
 	var tableName string
 	var column openapi.Column
-	_, err = pgx.ForEachRow(rows, []any{&tableName, &column.Name, &column.Type, &column.Nullable, &column.Description, &column.Default, &column.HasDefault}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&tableName, &column.Name, &column.Type, &column.ExactType, &column.Nullable, &column.Description, &column.Default, &column.HasDefault}, func() error {
 		columns[tableName] = append(columns[tableName], column)
 		return nil
 	})

@@ -3,6 +3,7 @@ package query
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -155,11 +156,7 @@ func columnsOf(table Table, qualifier string, items []selectItem) ([]string, err
 			continue
 		}
 		if item.name == "*" {
-			if qualifier == "" {
-				columns = append(columns, "*")
-			} else {
-				columns = append(columns, qualifier+".*")
-			}
+			columns = append(columns, everyColumn(table, qualifier)...)
 			continue
 		}
 		expression, err := selectExpression(table, qualifier, item)
@@ -169,6 +166,53 @@ func columnsOf(table Table, qualifier string, items []selectItem) ([]string, err
 		columns = append(columns, expression)
 	}
 	return columns, nil
+}
+
+// everyColumn writes * for every column of table. When one of them holds exact numbers, it
+// lists them all instead, so that those can be written as text.
+func everyColumn(table Table, qualifier string) []string {
+	if !slices.ContainsFunc(table.Columns, func(column Column) bool { return column.ExactType != "" }) {
+		if qualifier == "" {
+			return []string{"*"}
+		}
+		return []string{qualifier + ".*"}
+	}
+	columns := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		reference := columnReference(qualifier, column.Name)
+		if column.ExactType != "" {
+			reference = exactAsText(reference, column.ExactType) + " AS " + quoteIdentifier(column.Name)
+		}
+		columns = append(columns, reference)
+	}
+	return columns
+}
+
+// exactTypes are the types, and their other names, whose values the response writes as JSON
+// strings: JavaScript would round them as numbers.
+var exactTypes = []string{"numeric", "decimal", "bigint", "int8"}
+
+// exactCastType gives the ExactType of a cast written in select, such as amount::numeric or
+// ids::int8[]: empty when the cast leaves a JSON number or another type.
+func exactCastType(typeName string) string {
+	base, isArray := strings.CutSuffix(strings.ToLower(typeName), "[]")
+	if !slices.Contains(exactTypes, base) {
+		return ""
+	}
+	if isArray {
+		return base + "[]"
+	}
+	return base
+}
+
+// exactAsText writes expression, of the exact number type exactType, as text: its exact
+// decimal digits, which to_json then writes as a string. Arrays become arrays of text, with
+// their NULL elements kept.
+func exactAsText(expression, exactType string) string {
+	if strings.HasSuffix(exactType, "[]") {
+		return "CAST(" + expression + " AS text[])"
+	}
+	return "CAST(" + expression + " AS text)"
 }
 
 // castType accepts type names such as int, double precision or text[]: words of letters,
@@ -194,11 +238,18 @@ func selectExpression(table Table, qualifier string, item selectItem) (string, e
 		}
 		expression = "CAST(" + expression + " AS " + typeName + ")"
 	}
+	exactType := selected.exactType
+	if cast {
+		exactType = exactCastType(typeName)
+	}
+	if exactType != "" {
+		expression = exactAsText(expression, exactType)
+	}
 	outputName := item.alias
 	if outputName == "" && name != selected.last {
 		outputName = selected.last
 	}
-	if outputName == "" && cast {
+	if outputName == "" && (cast || exactType != "") {
 		outputName = name
 	}
 	if outputName != "" {

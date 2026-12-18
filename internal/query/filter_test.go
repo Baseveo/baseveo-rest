@@ -203,7 +203,7 @@ func TestReadsCanBeOrderedByAJSONPath(t *testing.T) {
 	statement, err := query.BuildRead(articles, parameters(t, "order=data->>name.desc,id"), maxRows, query.Options{})
 
 	require.NoError(t, err)
-	assert.Contains(t, statement.SQL, ` ORDER BY "data"->>'name' DESC, "id" LIMIT`)
+	assert.Contains(t, statement.SQL, ` ORDER BY "public"."articles"."data"->>'name' DESC, "public"."articles"."id" LIMIT`)
 }
 
 func TestBadCastsAndPathsPointAtTheirPlace(t *testing.T) {
