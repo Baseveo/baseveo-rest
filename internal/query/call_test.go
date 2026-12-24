@@ -166,6 +166,7 @@ func TestRowsOfAFunctionCanBeCounted(t *testing.T) {
 	require.NotNil(t, statement.Count)
 	assert.Contains(t, statement.Count.Source, `"public"."search_todos"("term" => arguments."term") AS result) AS "search_todos" WHERE "id" > CAST($2::text AS bigint)`)
 	assert.Equal(t, []any{`{"term":"milk"}`, "3"}, statement.Count.Arguments)
+	assert.False(t, statement.Count.InRead, "the function is counted by its own call")
 }
 
 func TestAVariadicArgumentIsPassedAsVariadic(t *testing.T) {

@@ -39,6 +39,8 @@ A read, or a call to a function that returns rows, answers `Content-Range`: the 
 
 The estimates of `count=planned` and `count=estimated` take RLS policies into account in the plan, but come from statistics on the whole table: a role can deduce an order of magnitude of its size. Like a read, they need `SELECT` on the table. `count=exact` only counts visible rows.
 
+On a table or a view, the rows and an exact total (`count=exact`, or `count=estimated` up to `MAX_ROWS`) come from one snapshot of the database: a write that commits during the read shows in both or in neither. This does not cover what a `VOLATILE` function in a policy or a view reads by itself. A function that returns rows is called once for the rows and once more for the total, so its total may include a write made in between. Two pages are two requests: rows added or deleted between them can shift the next page and change its total.
+
 ### Parameters
 
 - `select=id,title`: columns returned (all by default), also on writes. `alias:column` renames a column, `column::type` casts it (`id::text`, `tags::character varying[]`: letters, digits and `_`, then an optional `[]`; Postgres refuses an unknown type).

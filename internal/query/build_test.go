@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -280,8 +281,32 @@ func TestACountedReadCountsWithTheFiltersOnly(t *testing.T) {
 		Source:    ` FROM "public"."todos" WHERE "done" IS FALSE AND "title" = CAST($1::text AS text)`,
 		Arguments: []any{"milk"},
 		ExactUpTo: maxRows,
+		InRead:    true,
 	}, statement.Count)
 	assert.Equal(t, 10, statement.Offset)
+}
+
+func TestTheReadCountsInItsOwnStatement(t *testing.T) {
+	const filtered = ` FROM "public"."todos" WHERE "title" = CAST(%s::text AS text)`
+	tests := []struct {
+		mode      query.CountMode
+		column    string
+		arguments []any
+	}{
+		{mode: query.CountExact, column: `, (SELECT count(*)` + fmt.Sprintf(filtered, "$4") + `)`, arguments: []any{"milk", 5, 10, "milk"}},
+		{mode: query.CountEstimated, column: `, (SELECT count(*) FROM (SELECT 1` + fmt.Sprintf(filtered, "$4") + ` LIMIT $5) AS limited)`, arguments: []any{"milk", 5, 10, "milk", maxRows + 1}},
+		{mode: query.CountPlanned, column: "", arguments: []any{"milk", 5, 10}},
+	}
+	for _, test := range tests {
+		t.Run(string(test.mode), func(t *testing.T) {
+			statement, err := query.BuildRead(todos, parameters(t, "select=id&title=eq.milk&limit=5&offset=10"), maxRows, query.Options{Count: test.mode})
+
+			require.NoError(t, err)
+			assert.Contains(t, statement.SQL, `::text, count(*)`+test.column+` FROM (SELECT `)
+			assert.Equal(t, test.arguments, statement.Arguments)
+			assert.Equal(t, test.mode != query.CountPlanned, statement.Count.InRead)
+		})
+	}
 }
 
 func TestAReadWithoutCountCountsNothing(t *testing.T) {

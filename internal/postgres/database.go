@@ -154,7 +154,8 @@ func (database *Database) readKeys(ctx context.Context, table *query.Table) erro
 
 // Run executes the statement in its own transaction, as the caller's role and with the caller's
 // identity visible to row-level security policies through baseveo.user_id() and baseveo.role().
-// A count runs in the same transaction, so it sees the same rows as the read.
+// The exact total of a table comes from the same statement as the page, so from the same snapshot:
+// see query.Count.InRead.
 func (database *Database) Run(ctx context.Context, caller tables.Caller, statement query.Statement) (tables.Result, error) {
 	var result tables.Result
 	err := callerrole.Run(ctx, database.pool, callerrole.Caller(caller), database.statementTimeout, func(transaction pgx.Tx) error {
@@ -167,13 +168,15 @@ func (database *Database) Run(ctx context.Context, caller tables.Caller, stateme
 		}
 		var body *string
 		row := transaction.QueryRow(ctx, statement.SQL, statement.Arguments...)
-		var err error
+		var counted int64
+		destinations := []any{&body}
 		if statement.CountsRows {
-			err = row.Scan(&body, &result.Rows)
-		} else {
-			err = row.Scan(&body)
+			destinations = append(destinations, &result.Rows)
 		}
-		if err != nil {
+		if statement.Count != nil && statement.Count.InRead {
+			destinations = append(destinations, &counted)
+		}
+		if err := row.Scan(destinations...); err != nil {
 			return err
 		}
 		if body != nil {
@@ -188,7 +191,7 @@ func (database *Database) Run(ctx context.Context, caller tables.Caller, stateme
 			return tables.ErrMultipleRows
 		}
 		if statement.Count != nil {
-			total, err := count(ctx, transaction, *statement.Count)
+			total, err := count(ctx, transaction, *statement.Count, counted)
 			if err != nil {
 				return err
 			}
@@ -202,8 +205,15 @@ func (database *Database) Run(ctx context.Context, caller tables.Caller, stateme
 	return result, nil
 }
 
-// count counts the rows of a read the way the client asked.
-func count(ctx context.Context, transaction pgx.Tx, request query.Count) (int64, error) {
+// count counts the rows of a read the way the client asked. counted is what the read counted
+// itself, when request.InRead is set.
+func count(ctx context.Context, transaction pgx.Tx, request query.Count, counted int64) (int64, error) {
+	if request.InRead {
+		if request.Mode == query.CountEstimated && counted > int64(request.ExactUpTo) {
+			return plannedCount(ctx, transaction, request)
+		}
+		return counted, nil
+	}
 	switch request.Mode {
 	case query.CountExact:
 		var total int64
@@ -212,8 +222,7 @@ func count(ctx context.Context, transaction pgx.Tx, request query.Count) (int64,
 	case query.CountPlanned:
 		return plannedCount(ctx, transaction, request)
 	case query.CountEstimated:
-		// Counting stops one row past the threshold: beyond it, an exact count could read the
-		// whole table, and the estimate is good enough to page through it.
+		// Counting stops one row past the threshold, as in a read that counts itself.
 		limited := fmt.Sprintf("SELECT count(*) FROM (SELECT 1%s LIMIT $%d) AS limited", request.Source, len(request.Arguments)+1)
 		var total int64
 		if err := transaction.QueryRow(ctx, limited, append(slices.Clone(request.Arguments), request.ExactUpTo+1)...).Scan(&total); err != nil {
