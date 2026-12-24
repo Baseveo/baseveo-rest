@@ -46,4 +46,7 @@ type Count struct {
 	Source    string
 	Arguments []any
 	ExactUpTo int
+	// InRead is set when the read itself counts, in its third column, so that the page and the
+	// total come from one snapshot. A function's rows are counted by a second call instead.
+	InRead bool
 }

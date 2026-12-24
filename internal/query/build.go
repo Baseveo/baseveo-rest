@@ -65,13 +65,39 @@ func BuildRead(table Table, parameters url.Values, maxRows int, options Options)
 		}
 		count = &Count{Mode: options.Count, Source: " FROM " + countFrom + countWhere, Arguments: counting.arguments, ExactUpTo: maxRows}
 	}
+	pageLimit, pageOffset := statement.bind(min(limit, maxRows)), statement.bind(offset)
+	var total string
+	if count != nil && count.Mode != CountPlanned && table.from == nil {
+		total, err = statement.totalColumn(table, current, *count)
+		if err != nil {
+			return Statement{}, err
+		}
+		count.InRead = true
+	}
 	statement.sql = fmt.Sprintf(
-		"SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*) FROM (SELECT %s%s%s LIMIT %s OFFSET %s) AS selected",
-		columns, source, order, statement.bind(min(limit, maxRows)), statement.bind(offset),
+		"SELECT coalesce(json_agg(selected), '[]'::json)::text, count(*)%s FROM (SELECT %s%s%s LIMIT %s OFFSET %s) AS selected",
+		total, columns, source, order, pageLimit, pageOffset,
 	)
 	built := statement.build()
 	built.CountsRows, built.Offset, built.Count, built.Single = true, offset, count, options.Single
 	return built, nil
+}
+
+// totalColumn writes the count as one more column of the read. Under READ COMMITTED each
+// statement has its own snapshot: a separate count could see a write that the page did not. An
+// estimated count stops one row past its threshold: beyond it, an exact count could read the
+// whole table, and the estimate is good enough to page through it.
+func (statement *builder) totalColumn(table Table, current level, count Count) (string, error) {
+	from := table.fromClause(statement)
+	where, err := statement.readWhere(current)
+	if err != nil {
+		return "", err
+	}
+	source := " FROM " + from + where
+	if count.Mode == CountEstimated {
+		return fmt.Sprintf(", (SELECT count(*) FROM (SELECT 1%s LIMIT %s) AS limited)", source, statement.bind(count.ExactUpTo+1)), nil
+	}
+	return ", (SELECT count(*)" + source + ")", nil
 }
 
 // maximumRowShapes bounds how many INSERTs one request can generate.

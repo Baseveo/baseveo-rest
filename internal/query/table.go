@@ -54,7 +54,8 @@ type ForeignKey struct {
 }
 
 // Statement is SQL text with its bound arguments. It returns one row: the JSON result as text,
-// then, when CountsRows is set, the number of rows the result holds.
+// then, when CountsRows is set, the number of rows the result holds, then, when Count.InRead is
+// set, the number of rows that pass the filters.
 type Statement struct {
 	SQL       string
 	Arguments []any
