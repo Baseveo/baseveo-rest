@@ -16,6 +16,7 @@ import (
 
 	"github.com/baseveo/baseveo-go/callerrole"
 	"github.com/baseveo/baseveo-go/gatewayauth"
+	"github.com/baseveo/baseveo-go/readiness"
 	"github.com/baseveo/baseveo-go/requestid"
 	"github.com/baseveo/baseveo-rest/internal/config"
 	"github.com/baseveo/baseveo-rest/internal/health"
@@ -24,7 +25,7 @@ import (
 )
 
 // version is set at build time (-ldflags "-X main.version=v1.2.3") by the release image, and
-// reported by /healthz.
+// reported by /healthz and /readyz.
 var version = "dev"
 
 const (
@@ -37,6 +38,15 @@ func main() {
 	// default handler cannot be wrapped: it writes through the log package, which SetDefault
 	// sends back to slog.
 	slog.SetDefault(slog.New(requestid.LogHandler(slog.NewTextHandler(os.Stderr, nil))))
+	// "rest healthcheck" tells whether the service running in the same container is ready: the
+	// image holds no other program to ask it.
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		if err := readiness.Probe(context.Background(), config.Port(os.LookupEnv)); err != nil {
+			slog.Error("healthcheck", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("service stopped", "error", err)
 		os.Exit(1)
@@ -74,6 +84,7 @@ func run() error {
 	// version.
 	router := http.NewServeMux()
 	router.Handle("GET /healthz", health.NewHandler("rest", version))
+	router.Handle("GET "+readiness.Path, readiness.NewHandler("rest", version, slog.Default(), readiness.Check{Name: "database", Run: pool.Ping}))
 	api := tables.NewHandler(postgres.NewDatabase(pool, settings.StatementTimeout), settings.Schemas, settings.MaxRows).Routes()
 	router.Handle("/", guard.Wrap(api))
 
