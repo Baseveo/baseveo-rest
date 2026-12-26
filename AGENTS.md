@@ -17,9 +17,10 @@ Baseveo Go service: REST API over a Postgres schema, run with the caller's role.
 ## Structure
 
 - `internal/query`: request parameters and body into parameterized SQL (`build.go` for tables, `call.go` for `/rpc`), without database access; structured errors in `errors.go`
-- `internal/suggest`: closest known name to a mistyped name, for error suggestions
+- `internal/openapi`: the OpenAPI 3.1 document of `GET /`, with only the tables and functions the caller's role may use
 - `internal/tables`: HTTP API, caller identity, `Database` interface and errors
 - `internal/postgres`: reading the catalog (tables, and callable functions in `functions.go`), running with `SET LOCAL ROLE`, translating Postgres errors and name suggestions (`errors.go`), embedded migrations (`migrations/`)
+- `internal/health`: `GET /healthz`, with the version the service was built as; `GET /readyz` comes from baseveo-go's `readiness`
 - `internal/config`: environment variables
 
 ## Security rules not to break
@@ -35,5 +36,5 @@ Baseveo Go service: REST API over a Postgres schema, run with the caller's role.
 - Imports grouped as stdlib, external, then `github.com/baseveo`.
 - Table-driven unit tests with testify; those in `internal/query` compare the exact SQL and arguments.
 - A new migration is a new `NNNN_name.sql` file; never change a migration that has already shipped.
-- The migration runner (`migrate`) and running with the caller's role (`callerrole`) come from `github.com/baseveo/baseveo-go`, vendored in `vendor/`: after a new baseveo-go tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && go mod vendor`.
+- The migration runner (`migrate`), running with the caller's role (`callerrole`), the closest known name to a mistyped one (`suggest`) and Postgres condition names (`pgcondition`) come from `github.com/baseveo/baseveo-go`, vendored in `vendor/`: after a new baseveo-go tag, `go get github.com/baseveo/baseveo-go@<tag> && go mod tidy && go mod vendor`.
 - Every route except `GET /healthz` and `GET /readyz` registers on the `api` mux, wrapped by `gatewayauth` (baseveo-go): nothing else on the root mux, otherwise the route accepts identity headers from anyone.
